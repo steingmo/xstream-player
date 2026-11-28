@@ -1631,7 +1631,16 @@ enum CloudSync {
             mergedRecents[sourceKey] = combined
         }
 
-        let prefs = remote.updatedAt >= local.updatedAt ? remote.preferences : local.preferences
+        let prefs = SyncedPreferences(
+            defaultPlayer: remote.preferences.defaultPlayer ?? local.preferences.defaultPlayer,
+            autoSubtitles: remote.preferences.autoSubtitles ?? local.preferences.autoSubtitles,
+            subtitleLang: remote.preferences.subtitleLang ?? local.preferences.subtitleLang,
+            audioLang: remote.preferences.audioLang ?? local.preferences.audioLang,
+            bufferProfile: remote.preferences.bufferProfile ?? local.preferences.bufferProfile,
+            deinterlace: remote.preferences.deinterlace ?? local.preferences.deinterlace,
+            aspectMode: remote.preferences.aspectMode ?? local.preferences.aspectMode,
+            customShortcutsData: remote.preferences.customShortcutsData ?? local.preferences.customShortcutsData
+        )
         return SyncBundle(
             version: 1,
             updatedAt: max(local.updatedAt, remote.updatedAt),
@@ -1640,6 +1649,34 @@ enum CloudSync {
             recents: mergedRecents,
             preferences: prefs
         )
+    }
+
+    static var remoteFileDate: Date? {
+        guard FileManager.default.fileExists(atPath: syncFile.path),
+              let attrs = try? FileManager.default.attributesOfItem(atPath: syncFile.path) else { return nil }
+        return attrs[.modificationDate] as? Date
+    }
+
+    /// Replaces this Mac's local state directly from the iCloud Drive sync file (iCloud wins).
+    static func restoreFromCloud() throws {
+        guard isAvailable else {
+            throw NSError(domain: "XstreamCloudSync", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "iCloud Drive is not enabled on this Mac."])
+        }
+        guard FileManager.default.fileExists(atPath: syncFile.path) else {
+            throw NSError(domain: "XstreamCloudSync", code: 2,
+                          userInfo: [NSLocalizedDescriptionKey: "No iCloud sync file found yet."])
+        }
+        let data = try Data(contentsOf: syncFile)
+        let remote = try JSONDecoder().decode(SyncBundle.self, from: data)
+        applyBundleLocally(remote)
+        UserDefaults.standard.set(Date(), forKey: lastSyncDateKey)
+        if let mod = remoteFileDate {
+            lock.lock(); lastObservedFileMod = mod; lock.unlock()
+        }
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .xstreamCloudSyncDidPull, object: nil)
+        }
     }
 
     @discardableResult

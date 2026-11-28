@@ -261,11 +261,11 @@ assert(signed.absoluteString == "https://edge.example.com/live/m1.m3u8?wmsAuthSi
 let s1 = Source(name: "Portal A", kind: .xtream(Server(host: "http://a.example.com", username: "u1", password: "secret1")))
 let s2 = Source(name: "Portal B", kind: .xtream(Server(host: "http://b.example.com", username: "u2", password: "secret2")))
 let localB = SyncBundle(
-    updatedAt: Date(timeIntervalSince1970: 100),
+    updatedAt: Date(timeIntervalSince1970: 500),
     sources: [s1],
     favorites: ["\(s1.id.uuidString)|DR1"],
     recents: [s1.id.uuidString: ["DR1", "TV2"]],
-    preferences: SyncedPreferences(defaultPlayer: "builtin", bufferProfile: "fast")
+    preferences: SyncedPreferences(defaultPlayer: "builtin", autoSubtitles: false, bufferProfile: "fast")
 )
 let remoteB = SyncBundle(
     updatedAt: Date(timeIntervalSince1970: 200),
@@ -279,6 +279,8 @@ assert(mergedB.sources.count == 2)
 assert(mergedB.favorites.count == 2)
 assert(mergedB.recents[s1.id.uuidString] == ["TV2", "NRK", "DR1"])
 assert(mergedB.preferences.bufferProfile == "smooth")
+assert(mergedB.preferences.defaultPlayer == "vlc")
+assert(mergedB.preferences.autoSubtitles == false) // fallback when nil in remote
 let encodedSync = try! JSONEncoder().encode(mergedB)
 let decodedSync = try! JSONDecoder().decode(SyncBundle.self, from: encodedSync)
 assert(decodedSync == mergedB)

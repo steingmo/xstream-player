@@ -316,25 +316,45 @@ private struct GeneralSettingsTab: View {
                         Text(syncError).font(.caption).foregroundStyle(.red)
                     } else if let syncStatus {
                         Text(syncStatus).font(.caption).foregroundStyle(.secondary)
-                    } else if let last = CloudSync.lastSyncDate, iCloudSyncEnabled {
-                        Text("Last synced \(last.formatted(date: .abbreviated, time: .shortened))")
+                    } else if let remoteDate = CloudSync.remoteFileDate {
+                        Text("iCloud file updated \(remoteDate.formatted(date: .abbreviated, time: .shortened))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if iCloudSyncEnabled {
+                        Text("No iCloud sync file yet — click Push to iCloud to create it.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    if iCloudSyncEnabled {
-                        HStack {
-                            Button("Reveal in Finder") {
-                                if FileManager.default.fileExists(atPath: CloudSync.syncFile.path) {
-                                    NSWorkspace.shared.activateFileViewerSelecting([CloudSync.syncFile])
-                                } else {
-                                    NSWorkspace.shared.open(CloudSync.syncDirectory)
-                                }
-                            }
-                            Spacer()
-                            Button("Sync Now") {
-                                syncNow(mergeWithLocal: true)
-                            }
+                    HStack(spacing: 8) {
+                        Button("Push to iCloud") {
+                            pushToCloud()
                         }
+                        .help("Overwrite the iCloud file with this Mac's sources, favorites, and settings")
+
+                        Button("Restore from iCloud") {
+                            restoreFromCloud()
+                        }
+                        .disabled(CloudSync.remoteFileDate == nil)
+                        .help("Replace this Mac's sources, favorites, and settings with the iCloud file")
+
+                        Button("Merge") {
+                            syncNow(mergeWithLocal: true)
+                        }
+                        .disabled(CloudSync.remoteFileDate == nil)
+                        .help("Combine this Mac's items with the iCloud file without removing anything")
+
+                        Spacer()
+
+                        Button {
+                            if FileManager.default.fileExists(atPath: CloudSync.syncFile.path) {
+                                NSWorkspace.shared.activateFileViewerSelecting([CloudSync.syncFile])
+                            } else {
+                                NSWorkspace.shared.open(CloudSync.syncDirectory)
+                            }
+                        } label: {
+                            Image(systemName: "folder")
+                        }
+                        .help("Reveal sync folder in Finder")
                     }
                 }
             }
@@ -371,7 +391,27 @@ private struct GeneralSettingsTab: View {
             if !pulled {
                 _ = try CloudSync.pushCurrent()
             }
-            syncStatus = "Synced at \(Date().formatted(date: .omitted, time: .shortened))"
+            syncStatus = "Merged at \(Date().formatted(date: .omitted, time: .shortened))"
+        } catch {
+            syncError = error.localizedDescription
+        }
+    }
+
+    private func pushToCloud() {
+        syncError = nil
+        do {
+            _ = try CloudSync.pushCurrent()
+            syncStatus = "Pushed to iCloud at \(Date().formatted(date: .omitted, time: .shortened))"
+        } catch {
+            syncError = error.localizedDescription
+        }
+    }
+
+    private func restoreFromCloud() {
+        syncError = nil
+        do {
+            try CloudSync.restoreFromCloud()
+            syncStatus = "Restored from iCloud at \(Date().formatted(date: .omitted, time: .shortened))"
         } catch {
             syncError = error.localizedDescription
         }
