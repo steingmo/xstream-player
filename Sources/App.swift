@@ -529,6 +529,8 @@ struct ContentView: View {
         }
         }
         .onAppear {
+            // Pull any newer iCloud Drive sync file on startup before selecting a source.
+            _ = try? CloudSync.pullIfNeeded(force: false, mergeWithLocal: false)
             // Deferred: setting selection inside the table's first update is reentrant.
             if selected == nil { Task { selected = sources.first?.id } }
             wireMenuBridge()
@@ -585,6 +587,24 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .xstreamPlaybackPreferencesChanged)) { _ in
             player.syncPreferencesFromDefaults()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            _ = try? CloudSync.pullIfNeeded(force: false, mergeWithLocal: false)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .xstreamCloudSyncDidPull)) { _ in
+            sources = Store.load()
+            favorites = Favorites.load()
+            recentsStore = Recents.load()
+            if let selected, !sources.contains(where: { $0.id == selected }) {
+                self.selected = sources.first?.id
+            } else if selected == nil {
+                selected = sources.first?.id
+            }
+            rebuildFavorites()
+            rebuildRecents()
+            player.syncPreferencesFromDefaults()
+            ShortcutStore.shared.reloadFromDefaults()
+            syncMenuBridge()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             closeMiniPlayer()

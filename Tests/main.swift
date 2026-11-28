@@ -257,4 +257,35 @@ assert(xmlCh[1].name == "1) Match 2" && xmlCh[2].name == "2) Match 2")
 let signed = XMLPortal.signedURL(xmlCh[0].url, hash: "abc123")
 assert(signed.absoluteString == "https://edge.example.com/live/m1.m3u8?wmsAuthSign=abc123")
 
+// iCloud Drive SyncBundle merge & credential preservation.
+let s1 = Source(name: "Portal A", kind: .xtream(Server(host: "http://a.example.com", username: "u1", password: "secret1")))
+let s2 = Source(name: "Portal B", kind: .xtream(Server(host: "http://b.example.com", username: "u2", password: "secret2")))
+let localB = SyncBundle(
+    updatedAt: Date(timeIntervalSince1970: 100),
+    sources: [s1],
+    favorites: ["\(s1.id.uuidString)|DR1"],
+    recents: [s1.id.uuidString: ["DR1", "TV2"]],
+    preferences: SyncedPreferences(defaultPlayer: "builtin", bufferProfile: "fast")
+)
+let remoteB = SyncBundle(
+    updatedAt: Date(timeIntervalSince1970: 200),
+    sources: [s2],
+    favorites: ["\(s2.id.uuidString)|BBC"],
+    recents: [s1.id.uuidString: ["TV2", "NRK"]],
+    preferences: SyncedPreferences(defaultPlayer: "vlc", bufferProfile: "smooth")
+)
+let mergedB = CloudSync.merge(local: localB, remote: remoteB)
+assert(mergedB.sources.count == 2)
+assert(mergedB.favorites.count == 2)
+assert(mergedB.recents[s1.id.uuidString] == ["TV2", "NRK", "DR1"])
+assert(mergedB.preferences.bufferProfile == "smooth")
+let encodedSync = try! JSONEncoder().encode(mergedB)
+let decodedSync = try! JSONDecoder().decode(SyncBundle.self, from: encodedSync)
+assert(decodedSync == mergedB)
+if case .xtream(let srv) = decodedSync.sources.first(where: { $0.id == s1.id })?.kind {
+    assert(srv.password == "secret1")
+} else {
+    assertionFailure("expected xtream source with preserved password")
+}
+
 print("ok — \(cs.count) channels parsed, all checks passed")

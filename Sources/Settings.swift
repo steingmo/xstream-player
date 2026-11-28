@@ -222,9 +222,16 @@ final class ShortcutStore {
         save()
     }
 
+    func reloadFromDefaults() {
+        load()
+    }
+
     private func load() {
         guard let data = UserDefaults.standard.data(forKey: Self.storageKey),
-              let decoded = try? JSONDecoder().decode([String: KeyCombo].self, from: data) else { return }
+              let decoded = try? JSONDecoder().decode([String: KeyCombo].self, from: data) else {
+            overrides = [:]
+            return
+        }
         var map: [AppShortcutAction: KeyCombo] = [:]
         for (raw, combo) in decoded {
             if let action = AppShortcutAction(rawValue: raw) {
@@ -242,6 +249,7 @@ final class ShortcutStore {
         if let data = try? JSONEncoder().encode(raw) {
             UserDefaults.standard.set(data, forKey: Self.storageKey)
         }
+        CloudSync.schedulePushIfEnabled()
     }
 }
 
@@ -262,15 +270,18 @@ struct SettingsView: View {
             ShortcutsSettingsTab(shortcuts: shortcuts)
                 .tabItem { Label("Shortcuts", systemImage: "keyboard") }
         }
-        .frame(width: 500, height: 390)
+        .frame(width: 500, height: 470)
     }
 }
 
 private struct GeneralSettingsTab: View {
     let updater: SPUUpdater
     @AppStorage("defaultPlayer") private var defaultPlayer = PlaybackTarget.builtin
+    @AppStorage(CloudSync.enabledKey) private var iCloudSyncEnabled = false
     @State private var autoCheck = true
     @State private var autoDownload = false
+    @State private var syncStatus: String?
+    @State private var syncError: String?
 
     var body: some View {
         Form {
@@ -280,9 +291,52 @@ private struct GeneralSettingsTab: View {
                         Text(target.label).tag(target)
                     }
                 }
+                .onChange(of: defaultPlayer) { CloudSync.schedulePushIfEnabled() }
                 Text("Choose whether double-clicking a channel plays inside Xstream or hands off to VLC.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+
+            Section("iCloud Drive Sync") {
+                Toggle("Sync sources, favorites & settings via iCloud Drive", isOn: $iCloudSyncEnabled)
+                    .disabled(!CloudSync.isAvailable)
+                    .onChange(of: iCloudSyncEnabled) { _, on in
+                        guard on else { syncStatus = nil; syncError = nil; return }
+                        syncNow(mergeWithLocal: true)
+                    }
+                if !CloudSync.isAvailable {
+                    Text("iCloud Drive is not enabled on this Mac.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Stores sources (including passwords), favorites, recents, and settings in iCloud Drive/Xstream/xstream-sync.json.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if let syncError {
+                        Text(syncError).font(.caption).foregroundStyle(.red)
+                    } else if let syncStatus {
+                        Text(syncStatus).font(.caption).foregroundStyle(.secondary)
+                    } else if let last = CloudSync.lastSyncDate, iCloudSyncEnabled {
+                        Text("Last synced \(last.formatted(date: .abbreviated, time: .shortened))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if iCloudSyncEnabled {
+                        HStack {
+                            Button("Reveal in Finder") {
+                                if FileManager.default.fileExists(atPath: CloudSync.syncFile.path) {
+                                    NSWorkspace.shared.activateFileViewerSelecting([CloudSync.syncFile])
+                                } else {
+                                    NSWorkspace.shared.open(CloudSync.syncDirectory)
+                                }
+                            }
+                            Spacer()
+                            Button("Sync Now") {
+                                syncNow(mergeWithLocal: true)
+                            }
+                        }
+                    }
+                }
             }
 
             Section("Updates") {
@@ -309,6 +363,19 @@ private struct GeneralSettingsTab: View {
             autoDownload = updater.automaticallyDownloadsUpdates
         }
     }
+
+    private func syncNow(mergeWithLocal: Bool) {
+        syncError = nil
+        do {
+            let pulled = try CloudSync.pullIfNeeded(force: true, mergeWithLocal: mergeWithLocal)
+            if !pulled {
+                _ = try CloudSync.pushCurrent()
+            }
+            syncStatus = "Synced at \(Date().formatted(date: .omitted, time: .shortened))"
+        } catch {
+            syncError = error.localizedDescription
+        }
+    }
 }
 
 private struct PlaybackSettingsTab: View {
@@ -325,6 +392,7 @@ private struct PlaybackSettingsTab: View {
 
     private func notifyChanged() {
         NotificationCenter.default.post(name: .xstreamPlaybackPreferencesChanged, object: nil)
+        CloudSync.schedulePushIfEnabled()
     }
 
     var body: some View {
