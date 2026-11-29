@@ -640,6 +640,21 @@ enum Recents {
         store[k] = list
     }
 
+    static func remove(_ sourceID: Source.ID, channelName: String, in store: inout [String: [String]]) {
+        let k = sourceID.uuidString
+        guard var list = store[k] else { return }
+        list.removeAll { $0 == channelName }
+        if list.isEmpty {
+            store.removeValue(forKey: k)
+        } else {
+            store[k] = list
+        }
+    }
+
+    static func clear(_ sourceID: Source.ID, in store: inout [String: [String]]) {
+        store.removeValue(forKey: sourceID.uuidString)
+    }
+
     static func resolve(_ sourceID: Source.ID, from store: [String: [String]], in channels: [Channel]) -> [Channel] {
         guard let names = store[sourceID.uuidString], !names.isEmpty else { return [] }
         var byName: [String: Channel] = [:]

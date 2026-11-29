@@ -249,7 +249,33 @@ struct ContentView: View {
         rebuildRecents()
         if group == ChannelIndex.recentsGroup {
             if query.trimmingCharacters(in: .whitespaces).isEmpty {
-                shown = recentChannels
+                shown = currentBasePool()
+            }
+            searchGeneration += 1
+        }
+    }
+
+    private func removeRecent(_ c: Channel) {
+        guard let selected else { return }
+        Recents.remove(selected, channelName: c.name, in: &recentsStore)
+        Recents.save(recentsStore)
+        rebuildRecents()
+        if group == ChannelIndex.recentsGroup {
+            if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                shown = currentBasePool()
+            }
+            searchGeneration += 1
+        }
+    }
+
+    private func clearRecents() {
+        guard let selected else { return }
+        Recents.clear(selected, in: &recentsStore)
+        Recents.save(recentsStore)
+        rebuildRecents()
+        if group == ChannelIndex.recentsGroup {
+            if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                shown = currentBasePool()
             }
             searchGeneration += 1
         }
@@ -353,6 +379,11 @@ struct ContentView: View {
                         quickFilterPill("All", target: ChannelIndex.allGroup)
                         quickFilterPill("Favorites", icon: "star.fill", count: favoriteChannels.count, target: ChannelIndex.favoritesGroup)
                         quickFilterPill("Recent", icon: "clock", count: recentChannels.count, target: ChannelIndex.recentsGroup)
+                            .contextMenu {
+                                if !recentChannels.isEmpty {
+                                    Button("Clear Recent", role: .destructive) { clearRecents() }
+                                }
+                            }
                         Spacer(minLength: 0)
                         hdFilterPill
                     }
@@ -377,6 +408,13 @@ struct ContentView: View {
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                             .fixedSize()
+
+                        if group == ChannelIndex.recentsGroup && !recentChannels.isEmpty {
+                            Button("Clear", role: .destructive) { clearRecents() }
+                                .buttonStyle(.link)
+                                .font(.caption2)
+                                .help("Clear recent channels for this source")
+                        }
                     }
                 }
                 .padding(.horizontal, 8)
@@ -404,6 +442,16 @@ struct ContentView: View {
                         Divider()
                         Button(isFavorite(c) ? "Remove from Favorites" : "Add to Favorites") {
                             toggleFavorite(c)
+                        }
+                        if group == ChannelIndex.recentsGroup || recentChannels.contains(where: { $0.id == c.id }) {
+                            Button("Remove from Recent") {
+                                removeRecent(c)
+                            }
+                        }
+                        if group == ChannelIndex.recentsGroup && !recentChannels.isEmpty {
+                            Button("Clear All Recent", role: .destructive) {
+                                clearRecents()
+                            }
                         }
                         Button("Test Stream Speed") {
                             runStreamProbe(for: c)

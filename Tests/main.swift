@@ -193,6 +193,10 @@ Recents.record(sid, channelName: "BBC News", in: &recentStore)
 let resolvedRecents = Recents.resolve(sid, from: recentStore, in: idxChannels)
 assert(resolvedRecents.map(\.name) == ["BBC News", "Sky Sports HD"])
 assert(idx.base(group: ChannelIndex.recentsGroup, favorites: [], recents: resolvedRecents).map(\.id) == ["live-1", "live-2"])
+Recents.remove(sid, channelName: "BBC News", in: &recentStore)
+assert(Recents.resolve(sid, from: recentStore, in: idxChannels).map(\.name) == ["Sky Sports HD"])
+Recents.clear(sid, in: &recentStore)
+assert(Recents.resolve(sid, from: recentStore, in: idxChannels).isEmpty)
 
 // Quality badge parsing (ASCII, Unicode superscripts, precedence, no false positives).
 assert(Channel.parseQuality("DK: DR1 RAW") == .raw)
