@@ -2245,6 +2245,8 @@ struct QuickChannelSwitcher: View {
     @State private var query = ""
     @State private var results: [Channel] = []
     @State private var highlightedIndex = 0
+    @State private var scrollRequestID = 0
+    @State private var keyMonitor: Any?
     @FocusState private var searchFocused: Bool
 
     private static let maxResults = 40
@@ -2372,9 +2374,9 @@ struct QuickChannelSwitcher: View {
                             .padding(8)
                         }
                         .frame(maxHeight: 360)
-                        .onChange(of: highlightedIndex) { _, idx in
-                            guard results.indices.contains(idx) else { return }
-                            proxy.scrollTo(results[idx].id, anchor: .center)
+                        .onChange(of: scrollRequestID) {
+                            guard results.indices.contains(highlightedIndex) else { return }
+                            proxy.scrollTo(results[highlightedIndex].id)
                         }
                     }
                 }
@@ -2410,23 +2412,43 @@ struct QuickChannelSwitcher: View {
             searchFocused = true
             results = defaultResults()
             highlightedIndex = 0
+            startKeyMonitor()
+        }
+        .onDisappear {
+            stopKeyMonitor()
         }
         .task(id: query) {
             await runSearch()
         }
-        .onKeyPress(.downArrow) {
-            guard !results.isEmpty else { return .ignored }
-            highlightedIndex = (highlightedIndex + 1) % results.count
-            return .handled
+    }
+
+    private func startKeyMonitor() {
+        stopKeyMonitor()
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            switch event.keyCode {
+            case 125: // Down Arrow
+                guard !results.isEmpty else { return event }
+                highlightedIndex = (highlightedIndex + 1) % results.count
+                scrollRequestID += 1
+                return nil
+            case 126: // Up Arrow
+                guard !results.isEmpty else { return event }
+                highlightedIndex = (highlightedIndex - 1 + results.count) % results.count
+                scrollRequestID += 1
+                return nil
+            case 53: // Escape
+                onDismiss()
+                return nil
+            default:
+                return event
+            }
         }
-        .onKeyPress(.upArrow) {
-            guard !results.isEmpty else { return .ignored }
-            highlightedIndex = (highlightedIndex - 1 + results.count) % results.count
-            return .handled
-        }
-        .onKeyPress(.escape) {
-            onDismiss()
-            return .handled
+    }
+
+    private func stopKeyMonitor() {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
         }
     }
 
