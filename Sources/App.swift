@@ -506,6 +506,9 @@ struct ContentView: View {
         } detail: {
             detailPane
                 .toolbar {
+                    ToolbarItem(placement: .automatic) {
+                        Spacer()
+                    }
                     ToolbarItem(placement: .primaryAction) {
                         Button {
                             guard !index.channels.isEmpty else { return }
