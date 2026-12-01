@@ -58,6 +58,7 @@ enum AspectMode: String, CaseIterable, Identifiable {
 }
 
 enum BufferProfile: String, CaseIterable, Identifiable {
+    case auto
     case fast
     case balanced
     case smooth
@@ -65,6 +66,7 @@ enum BufferProfile: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
+        case .auto: return "Auto"
         case .fast: return "Fast"
         case .balanced: return "Balanced"
         case .smooth: return "Smooth"
@@ -73,15 +75,23 @@ enum BufferProfile: String, CaseIterable, Identifiable {
 
     var summary: String {
         switch self {
+        case .auto: return "Starts fast and expands automatically for 4K or stalls"
         case .fast: return "Fastest zapping, minimal buffer"
         case .balanced: return "Default balance of speed & stability"
         case .smooth: return "Large buffer for 4K or unstable streams"
         }
     }
 
+    var steppedUp: BufferProfile {
+        switch self {
+        case .auto, .fast: return .balanced
+        case .balanced, .smooth: return .smooth
+        }
+    }
+
     var demuxerMaxBytes: String {
         switch self {
-        case .fast: return "16MiB"
+        case .auto, .fast: return "16MiB"
         case .balanced: return "64MiB"
         case .smooth: return "256MiB"
         }
@@ -89,7 +99,7 @@ enum BufferProfile: String, CaseIterable, Identifiable {
 
     var demuxerReadaheadSecs: String {
         switch self {
-        case .fast: return "2"
+        case .auto, .fast: return "2"
         case .balanced: return "20"
         case .smooth: return "60"
         }
@@ -97,7 +107,7 @@ enum BufferProfile: String, CaseIterable, Identifiable {
 
     var cacheSecs: String {
         switch self {
-        case .fast: return "2"
+        case .auto, .fast: return "2"
         case .balanced: return "15"
         case .smooth: return "45"
         }
@@ -105,7 +115,7 @@ enum BufferProfile: String, CaseIterable, Identifiable {
 
     var cachePauseInitial: String {
         switch self {
-        case .fast: return "no"
+        case .auto, .fast: return "no"
         case .balanced: return "no"
         case .smooth: return "yes"
         }
@@ -113,7 +123,7 @@ enum BufferProfile: String, CaseIterable, Identifiable {
 
     var cachePauseWait: String {
         switch self {
-        case .fast: return "1"
+        case .auto, .fast: return "1"
         case .balanced: return "1"
         case .smooth: return "3"
         }
@@ -121,7 +131,7 @@ enum BufferProfile: String, CaseIterable, Identifiable {
 
     var networkTimeout: String {
         switch self {
-        case .fast: return "10"
+        case .auto, .fast: return "10"
         case .balanced: return "15"
         case .smooth: return "25"
         }
@@ -368,6 +378,15 @@ final class PlayerController {
     private(set) var videoBitrate: Double = 0
     private(set) var audioBitrate: Double = 0
     private(set) var downloadSpeedBytesPerSec: Double = 0
+    private(set) var adaptiveBufferTier: BufferProfile = .fast
+
+    var effectiveBufferProfile: BufferProfile {
+        bufferProfile == .auto ? adaptiveBufferTier : bufferProfile
+    }
+
+    var bufferProfileDisplayLabel: String {
+        bufferProfile == .auto ? "Auto · \(adaptiveBufferTier.label)" : bufferProfile.label
+    }
 
     enum StreamHealth {
         case good, fair, poor
@@ -375,7 +394,7 @@ final class PlayerController {
 
     var streamHealth: StreamHealth {
         if isBuffering || reconnectAttempt > 0 { return .poor }
-        let lowThreshold = bufferProfile == .fast ? 0.6 : 1.5
+        let lowThreshold = effectiveBufferProfile == .fast ? 0.6 : 1.5
         if bufferSeconds > 0 && bufferSeconds < lowThreshold { return .fair }
         return .good
     }
@@ -429,8 +448,17 @@ final class PlayerController {
         didSet {
             guard bufferProfile != oldValue else { return }
             UserDefaults.standard.set(bufferProfile.rawValue, forKey: Self.bufferProfileKey)
-            applyBufferProfile()
-            flashOSD("Buffer: \(bufferProfile.label)")
+            if bufferProfile == .auto {
+                resetAdaptiveBuffer(for: activeChannel)
+                if videoHeight >= 2160 || videoBitrate >= 12_000_000, adaptiveBufferTier == .fast {
+                    adaptiveBufferTier = .balanced
+                }
+                applyBufferProfile()
+                flashOSD("Buffer: Auto (\(adaptiveBufferTier.label))")
+            } else {
+                applyBufferProfile()
+                flashOSD("Buffer: \(bufferProfile.label)")
+            }
         }
     }
 
@@ -446,6 +474,9 @@ final class PlayerController {
     @ObservationIgnored private var lastVideoBitrateUpdate: TimeInterval = 0
     @ObservationIgnored private var lastAudioBitrateUpdate: TimeInterval = 0
     @ObservationIgnored private var lastCacheSpeedUpdate: TimeInterval = 0
+    @ObservationIgnored private var hasStartedPlayback = false
+    @ObservationIgnored private var recentStallTimestamps: [TimeInterval] = []
+    @ObservationIgnored private var lastStallTimestamp: TimeInterval = 0
     @ObservationIgnored private var videoHeight: Int64 = 0
     @ObservationIgnored private var videoCodec: String?
     @ObservationIgnored private var lastErrorLog: String?
@@ -547,9 +578,13 @@ final class PlayerController {
         subtitleTracks = []
         errorMessage = nil
         lastErrorLog = nil
+        resetAdaptiveBuffer(for: channel)
         updateSleepAssertion()
 
         if mpv != nil {
+            if bufferProfile == .auto {
+                applyBufferProfile()
+            }
             sendLoadFile(channel.url)
         } else {
             pendingURL = channel.url
@@ -613,6 +648,7 @@ final class PlayerController {
         subtitleTracks = []
         errorMessage = nil
         lastErrorLog = nil
+        resetAdaptiveBuffer(for: nil)
         updateSleepAssertion()
         command("stop")
     }
@@ -677,13 +713,60 @@ final class PlayerController {
         }
     }
 
+    private func initialAutoTier(for channel: Channel?) -> BufferProfile {
+        guard let channel else { return .fast }
+        if channel.streamID == nil { return .balanced }
+        if channel.quality == .uhd4K || channel.quality == .raw { return .balanced }
+        return .fast
+    }
+
+    private func resetAdaptiveBuffer(for channel: Channel?) {
+        hasStartedPlayback = false
+        recentStallTimestamps.removeAll()
+        lastStallTimestamp = 0
+        adaptiveBufferTier = initialAutoTier(for: channel)
+    }
+
+    private func evaluateAutoBufferForStreamMetrics() {
+        guard bufferProfile == .auto, adaptiveBufferTier == .fast else { return }
+        if videoHeight >= 2160 || videoBitrate >= 12_000_000 {
+            adaptiveBufferTier = .balanced
+            applyBufferProfile()
+        }
+    }
+
+    private func recordAutoBufferStall() {
+        guard bufferProfile == .auto,
+              hasStartedPlayback,
+              !isLoading,
+              !isPaused,
+              adaptiveBufferTier != .smooth else { return }
+
+        let now = Date.timeIntervalSinceReferenceDate
+        guard now - lastStallTimestamp >= 4.0 else { return }
+        lastStallTimestamp = now
+        recentStallTimestamps.removeAll { now - $0 > 60 }
+        recentStallTimestamps.append(now)
+
+        if adaptiveBufferTier == .fast {
+            adaptiveBufferTier = .balanced
+            applyBufferProfile()
+            flashOSD("Auto Buffer → Balanced")
+        } else if adaptiveBufferTier == .balanced, recentStallTimestamps.count >= 2 {
+            adaptiveBufferTier = .smooth
+            applyBufferProfile()
+            flashOSD("Auto Buffer → Smooth")
+        }
+    }
+
     private func applyBufferProfile() {
-        setString("demuxer-max-bytes", bufferProfile.demuxerMaxBytes)
-        setString("demuxer-readahead-secs", bufferProfile.demuxerReadaheadSecs)
-        setString("cache-secs", bufferProfile.cacheSecs)
-        setString("cache-pause-initial", bufferProfile.cachePauseInitial)
-        setString("cache-pause-wait", bufferProfile.cachePauseWait)
-        setString("network-timeout", bufferProfile.networkTimeout)
+        let active = effectiveBufferProfile
+        setString("demuxer-max-bytes", active.demuxerMaxBytes)
+        setString("demuxer-readahead-secs", active.demuxerReadaheadSecs)
+        setString("cache-secs", active.cacheSecs)
+        setString("cache-pause-initial", active.cachePauseInitial)
+        setString("cache-pause-wait", active.cachePauseWait)
+        setString("network-timeout", active.networkTimeout)
     }
 
     func shutdown() {
@@ -741,6 +824,10 @@ final class PlayerController {
         isLoading = true
         isBuffering = false
         errorMessage = nil
+        if bufferProfile == .auto, adaptiveBufferTier != .smooth {
+            adaptiveBufferTier = adaptiveBufferTier.steppedUp
+            applyBufferProfile()
+        }
         updateSleepAssertion()
 
         reconnectTask?.cancel()
@@ -786,12 +873,13 @@ final class PlayerController {
         mpv_set_option_string(handle, "hwdec", "auto-safe")
         mpv_set_option_string(handle, "keep-open", "no")
         mpv_set_option_string(handle, "cache", "yes")
-        mpv_set_option_string(handle, "demuxer-max-bytes", bufferProfile.demuxerMaxBytes)
-        mpv_set_option_string(handle, "demuxer-readahead-secs", bufferProfile.demuxerReadaheadSecs)
-        mpv_set_option_string(handle, "cache-secs", bufferProfile.cacheSecs)
-        mpv_set_option_string(handle, "cache-pause-initial", bufferProfile.cachePauseInitial)
-        mpv_set_option_string(handle, "cache-pause-wait", bufferProfile.cachePauseWait)
-        mpv_set_option_string(handle, "network-timeout", bufferProfile.networkTimeout)
+        let initialBuffer = effectiveBufferProfile
+        mpv_set_option_string(handle, "demuxer-max-bytes", initialBuffer.demuxerMaxBytes)
+        mpv_set_option_string(handle, "demuxer-readahead-secs", initialBuffer.demuxerReadaheadSecs)
+        mpv_set_option_string(handle, "cache-secs", initialBuffer.cacheSecs)
+        mpv_set_option_string(handle, "cache-pause-initial", initialBuffer.cachePauseInitial)
+        mpv_set_option_string(handle, "cache-pause-wait", initialBuffer.cachePauseWait)
+        mpv_set_option_string(handle, "network-timeout", initialBuffer.networkTimeout)
         mpv_set_option_string(handle, "tls-verify", "no")
         mpv_set_option_string(handle, "user-agent", "VLC/3.0.21 LibVLC/3.0.21")
         let autoSubs = PlaybackPrefs.autoSubtitles
@@ -928,6 +1016,7 @@ final class PlayerController {
                         guard let self, self.isActive else { return }
                         self.isLoading = false
                         self.isBuffering = false
+                        self.hasStartedPlayback = true
                         self.reconnectAttempt = 0
                         self.errorMessage = nil
                         self.updateSleepAssertion()
@@ -1004,7 +1093,14 @@ final class PlayerController {
         case "paused-for-cache":
             guard prop.format == MPV_FORMAT_FLAG, let ptr = prop.data else { return }
             let val = ptr.assumingMemoryBound(to: CInt.self).pointee != 0
-            Task { @MainActor [weak self] in self?.isBuffering = val }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let wasBuffering = self.isBuffering
+                self.isBuffering = val
+                if val && !wasBuffering {
+                    self.recordAutoBufferStall()
+                }
+            }
 
         case "seekable":
             guard prop.format == MPV_FORMAT_FLAG, let ptr = prop.data else { return }
@@ -1050,6 +1146,7 @@ final class PlayerController {
                 self.videoHeight = h
                 self.videoHeightValue = h
                 self.updateVideoInfo()
+                self.evaluateAutoBufferForStreamMetrics()
             }
 
         case "container-fps":
@@ -1100,6 +1197,7 @@ final class PlayerController {
                 if now - self.lastVideoBitrateUpdate >= 0.5 || self.videoBitrate == 0 {
                     self.lastVideoBitrateUpdate = now
                     self.videoBitrate = clean
+                    self.evaluateAutoBufferForStreamMetrics()
                 }
             }
 
@@ -1461,7 +1559,7 @@ struct EmbeddedPlayerView: View {
                 let abrStr = controller.audioBitrate > 0 ? " · \(formatBitrate(controller.audioBitrate))" : ""
                 Text("Audio: \(ac)\(chStr)\(abrStr)")
             }
-            Text(String(format: "Buffer: %.1fs (%@)", controller.bufferSeconds, controller.bufferProfile.label))
+            Text(String(format: "Buffer: %.1fs (%@)", controller.bufferSeconds, controller.bufferProfileDisplayLabel))
             if controller.downloadSpeedBytesPerSec > 0 {
                 Text("Download: \(formatBitrate(controller.downloadSpeedBytesPerSec * 8))")
             }
@@ -1538,7 +1636,7 @@ struct EmbeddedPlayerView: View {
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
                 .background(.black.opacity(0.45), in: Capsule())
-                .help(String(format: "Stream health · Buffer %.1fs (%@)", controller.bufferSeconds, controller.bufferProfile.label))
+                .help(String(format: "Stream health · Buffer %.1fs (%@)", controller.bufferSeconds, controller.bufferProfileDisplayLabel))
             }
 
             Spacer()
@@ -1847,9 +1945,13 @@ struct EmbeddedPlayerView: View {
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
-                    .frame(width: 175)
+                    .frame(width: 220)
                 }
-                Text(controller.bufferProfile.summary)
+                Text(
+                    controller.bufferProfile == .auto && controller.isActive
+                        ? "Adapting automatically · currently \(controller.adaptiveBufferTier.label)"
+                        : controller.bufferProfile.summary
+                )
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -1880,7 +1982,7 @@ struct EmbeddedPlayerView: View {
             .font(.caption)
         }
         .padding(12)
-        .frame(width: 275)
+        .frame(width: 300)
     }
 
     private var volumeIcon: String {
