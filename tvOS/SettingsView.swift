@@ -4,6 +4,7 @@ struct SettingsView: View {
     @Environment(Library.self) private var library
     @State private var editing: Source?
     @State private var deleting: Source?
+    @State private var replacingBackup = false
     @AppStorage(PlaybackPrefs.autoSubtitlesKey) private var autoSubtitles = true
     @AppStorage(PlaybackPrefs.subtitleLangKey) private var subtitleLang = ""
     @AppStorage(PlaybackPrefs.audioLangKey) private var audioLang = ""
@@ -13,6 +14,7 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 serverSection
+                backupSection
                 if let account = library.accountInfo { accountSection(account) }
 
                 Section("Playback") {
@@ -80,6 +82,7 @@ struct SettingsView: View {
                 Button("Edit \(current.name)") { editing = current }
             }
             Button("Add a Server") { editing = .blank }
+            Button("Manage from a Computer or Phone") { library.isManaging = true }
             Button(library.isLoading ? "Refreshing…" : "Refresh Channels") { library.refresh() }
                 .disabled(library.isLoading)
         } header: {
@@ -91,6 +94,48 @@ struct SettingsView: View {
             } else {
                 Text("Hold the select button on a server to edit or remove it.")
             }
+        }
+    }
+
+    private var backupSection: some View {
+        let cloud = library.cloud
+        return Section {
+            Toggle("Back Up Automatically", isOn: Binding(
+                get: { cloud.isAutomatic },
+                set: { cloud.isAutomatic = $0; library.backUpIfAutomatic() }
+            ))
+            Button("Back Up Now") {
+                if cloud.saved?.missing(from: library.sources).isEmpty ?? true {
+                    library.backUp()
+                } else {
+                    replacingBackup = true
+                }
+            }
+            if let backup = cloud.saved {
+                Button("Restore \(backup.serverCount) from iCloud") { library.restoreBackup() }
+            }
+        } header: {
+            Text("iCloud Backup")
+        } footer: {
+            if let problem = cloud.problem {
+                Text(problem).foregroundStyle(.red)
+            } else {
+                let what = "Your servers, their passwords and your favorites, kept in your own iCloud account. The Apple TV has to be signed in to iCloud."
+                if let backup = cloud.saved {
+                    Text("Last backup: \(backup.savedAt.formatted(date: .abbreviated, time: .shortened)). \(what)")
+                } else {
+                    Text(what)
+                }
+            }
+        }
+        .confirmationDialog("The backup has servers that aren't on this Apple TV.",
+                            isPresented: $replacingBackup, titleVisibility: .visible) {
+            Button("Restore Them First") {
+                library.restoreBackup()
+                library.backUp()
+            }
+            Button("Replace the Backup", role: .destructive) { library.backUp() }
+            Button("Cancel", role: .cancel) {}
         }
     }
 

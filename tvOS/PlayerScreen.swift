@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Full-screen playback, driven by the Siri Remote:
-/// - up / down: next / previous channel
+/// - click up / down: next / previous channel · swipe down: stream details
 /// - left / right: skip in a film; left on live TV opens the channel list
 /// - select: controls · play/pause: pause · back: close the controls, then the player
 struct PlayerScreen: View {
@@ -20,6 +20,8 @@ struct PlayerScreen: View {
     @State private var showInfo = true
     @State private var panel: Panel?
     @State private var hideTask: Task<Void, Never>?
+    @State private var showDetails = false
+    @State private var arrows = ArrowPresses()
     @State private var lastSkip = Date.distantPast
     @State private var skipCount = 0
     @FocusState private var focus: Focus?
@@ -34,6 +36,7 @@ struct PlayerScreen: View {
         ZStack {
             Color.black.ignoresSafeArea()
             VideoSurface(controller: player).ignoresSafeArea()
+            ArrowPressWatcher(presses: arrows)
 
             surface
 
@@ -43,7 +46,16 @@ struct PlayerScreen: View {
                 status
             }
 
-            if player.showStats { stats }
+            if player.showStats && !showDetails { StatsOverlay(player: player) }
+
+            if showDetails {
+                VStack(spacing: 0) {
+                    StreamDetails()
+                    Spacer()
+                }
+                .ignoresSafeArea()
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
             if let message = player.osdMessage { toast(message) }
 
             if errorMessage == nil && (showInfo || showControls || player.isPaused) && panel == nil {
@@ -68,6 +80,7 @@ struct PlayerScreen: View {
         .animation(.easeInOut(duration: 0.2), value: showControls)
         .animation(.easeInOut(duration: 0.2), value: showInfo)
         .animation(.easeInOut(duration: 0.2), value: panel)
+        .animation(.easeOut(duration: 0.25), value: showDetails)
         .onPlayPauseCommand {
             player.togglePlayPause()
             flashInfo()
@@ -83,6 +96,7 @@ struct PlayerScreen: View {
             if message != nil {
                 panel = nil
                 showControls = false
+                showDetails = false
                 moveFocus(to: .retry)
             } else {
                 moveFocus(to: .surface)
@@ -99,6 +113,7 @@ struct PlayerScreen: View {
     /// the remote's arrows and select.
     private var surface: some View {
         Button {
+            showDetails = false
             showControls = true
             scheduleHide(after: 8)
             moveFocus(to: .control("channels"))
@@ -110,8 +125,8 @@ struct PlayerScreen: View {
         .disabled(showControls || panel != nil || errorMessage != nil)
         .onMoveCommand { direction in
             switch direction {
-            case .up: library.zap(by: 1)
-            case .down: library.zap(by: -1)
+            case .up: if showDetails { showDetails = false } else { library.zap(by: 1) }
+            case .down: moveDown()
             case .left: if canSkip { skip(-1) } else { open(.channels) }
             case .right: if canSkip { skip(1) } else { flashInfo() }
             @unknown default: break
@@ -121,8 +136,18 @@ struct PlayerScreen: View {
         .accessibilityLabel("Show playback controls")
     }
 
+    private func moveDown() {
+        Task { @MainActor in
+            // A click can be reported here just before the watcher sees it.
+            try? await Task.sleep(for: .milliseconds(40))
+            if arrows.isClick() { library.zap(by: -1) } else { showDetails = true }
+        }
+    }
+
     private func goBack() {
-        if panel != nil {
+        if showDetails {
+            showDetails = false
+        } else if panel != nil {
             let wasFromControls = showControls
             panel = nil
             moveFocus(to: wasFromControls ? .control("channels") : .surface)
@@ -180,13 +205,13 @@ struct PlayerScreen: View {
         panel = target
         let selected: String
         switch target {
-        case .channels: selected = library.watching?.id ?? ""
+        case .channels: selected = ""
         case .audio: selected = player.audioTracks.first(where: \.selected).map { "\($0.id)" } ?? ""
         case .subtitles: selected = player.subtitleTracks.first(where: \.selected).map { "\($0.id)" } ?? "off"
         case .picture: selected = "aspect-\(player.aspectMode.rawValue)"
         case .buffer: selected = player.bufferProfile.rawValue
         }
-        moveFocus(to: .option(selected))
+        if target != .channels { moveFocus(to: .option(selected)) }   // the channel list focuses itself
     }
 
     // MARK: Bottom bar
@@ -211,7 +236,7 @@ struct PlayerScreen: View {
                 }
                 Spacer()
             }
-            if canSkip { timeline }
+            if canSkip { Timeline(player: player) }
             if showControls { controls }
         }
         .padding(.horizontal, 80)
@@ -219,16 +244,6 @@ struct PlayerScreen: View {
         .padding(.bottom, 60)
         .background(LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom))
         .environment(\.colorScheme, .dark)
-    }
-
-    private var timeline: some View {
-        HStack(spacing: 20) {
-            Text(clock(player.position))
-            ProgressView(value: min(player.position, player.duration), total: max(player.duration, 1))
-            Text("-" + clock(max(player.duration - player.position, 0)))
-        }
-        .font(.caption)
-        .monospacedDigit()
     }
 
     private var controls: some View {
@@ -248,6 +263,10 @@ struct PlayerScreen: View {
             }
             control("picture", "Picture", "aspectratio") { open(.picture) }
             control("buffer", "Buffer", "gauge.with.dots.needle.50percent") { open(.buffer) }
+            control("details", "Details", "info.circle") {
+                hideControls()
+                showDetails = true
+            }
             control("reload", "Reload", "arrow.clockwise") {
                 if let channel = library.watching { library.start(channel) }
             }
@@ -265,14 +284,12 @@ struct PlayerScreen: View {
     // MARK: Side panel
 
     private func sidePanel(_ panel: Panel) -> some View {
-        ScrollViewReader { proxy in
-            List { options(panel) }
-                .roomForFocus()
-                .onAppear {
-                    if panel == .channels, let id = library.watching?.id {
-                        proxy.scrollTo(id, anchor: .center)
-                    }
-                }
+        Group {
+            if panel == .channels {
+                ZapList()
+            } else {
+                List { options(panel) }.roomForFocus()
+            }
         }
         .padding(.vertical, 60)
         .padding(.horizontal, 50)
@@ -285,16 +302,7 @@ struct PlayerScreen: View {
     @ViewBuilder
     private func options(_ panel: Panel) -> some View {
         switch panel {
-        case .channels:
-            ForEach(library.zapList) { channel in
-                Button {
-                    library.start(channel)
-                } label: {
-                    ChannelLabel(channel: channel, guide: library.guide, server: library.currentServer,
-                                 isFavorite: library.isFavorite(channel))
-                }
-                .focused($focus, equals: .option(channel.id))
-            }
+        case .channels: EmptyView()
         case .audio:
             Section("Audio") {
                 ForEach(player.audioTracks) { track in
@@ -326,7 +334,7 @@ struct PlayerScreen: View {
                 }
             }
             Section {
-                option("stats", "Show Stream Details", selected: player.showStats) { player.showStats.toggle() }
+                option("stats", "Keep Stream Numbers on Screen", selected: player.showStats) { player.showStats.toggle() }
             }
         case .buffer:
             Section("Buffer") {
@@ -403,8 +411,39 @@ struct PlayerScreen: View {
         }
         .padding(.top, 20)
     }
+}
 
-    private var stats: some View {
+/// A custom style draws no focus highlight, so the video is never tinted or scaled.
+private struct InvisibleButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
+
+/// The three below are views of their own because what they read changes many times a second,
+/// or, for the channel list, because it can hold thousands of rows.
+private struct Timeline: View {
+    let player: PlayerController
+
+    var body: some View {
+        HStack(spacing: 20) {
+            Text(clock(player.position))
+            ProgressView(value: min(player.position, player.duration), total: max(player.duration, 1))
+            Text("-" + clock(max(player.duration - player.position, 0)))
+        }
+        .font(.caption)
+        .monospacedDigit()
+    }
+
+    private func clock(_ seconds: Double) -> String {
+        let total = Int(seconds)
+        let (h, m, s) = (total / 3600, total / 60 % 60, total % 60)
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+    }
+}
+
+private struct StatsOverlay: View {
+    let player: PlayerController
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if player.videoWidth > 0 {
                 Text("Video: \(player.videoWidth)×\(player.videoHeightValue) @ \(player.videoFPS, specifier: "%.1f") fps")
@@ -423,15 +462,32 @@ struct PlayerScreen: View {
         .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 16))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
-
-    private func clock(_ seconds: Double) -> String {
-        let total = Int(seconds)
-        let (h, m, s) = (total / 3600, total / 60 % 60, total % 60)
-        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
-    }
 }
 
-/// A custom style draws no focus highlight, so the video is never tinted or scaled.
-private struct InvisibleButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { configuration.label }
+private struct ZapList: View {
+    @Environment(Library.self) private var library
+    @FocusState private var focused: Channel.ID?
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            List(library.zapList) { channel in
+                Button {
+                    library.start(channel)
+                } label: {
+                    ChannelLabel(channel: channel, guide: library.guide, server: library.currentServer,
+                                 isFavorite: library.isFavorite(channel))
+                }
+                .focused($focused, equals: channel.id)
+            }
+            .roomForFocus()
+            .onAppear {
+                guard let id = library.watching?.id else { return }
+                proxy.scrollTo(id, anchor: .center)
+                Task {   // the row can take focus only once it is on screen
+                    try? await Task.sleep(for: .milliseconds(50))
+                    focused = id
+                }
+            }
+        }
+    }
 }

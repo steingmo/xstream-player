@@ -26,10 +26,18 @@ final class Library {
     /// stable order even while Recent reshuffles itself underneath.
     private(set) var zapList: [Channel] = []
 
+    /// The "manage from a computer" screen is up.
+    var isManaging = false
+
+    let cloud = CloudBackup()
     let guide = Guide()
     let player = PlayerController()
 
     private var allChannels: [Channel] = []
+    /// Where each channel name sits in the index, so Favorites and Recent never scan the list.
+    @ObservationIgnored private var positions: [String: [Int]] = [:]
+    @ObservationIgnored private var buildCount = 0
+    @ObservationIgnored private var lastZap = Date.distantPast
     private var favorites = Favorites.load()
     private var favoriteNames: Set<String> = []
     private var recentsStore = Recents.load()
@@ -61,12 +69,13 @@ final class Library {
     func save(_ source: Source) {
         if let i = sources.firstIndex(where: { $0.id == source.id }) {
             sources[i] = source
-            if source.id == selectedID { applyFilter() }
+            if source.id == selectedID { Task { await rebuildIndex() } }
         } else {
             sources.append(source)
             select(source.id)
         }
         saveFailed = !Store.save(sources)
+        backUpIfAutomatic()
     }
 
     func delete(_ source: Source) {
@@ -74,6 +83,25 @@ final class Library {
         saveFailed = !Store.save(sources)
         ChannelCache.remove(sourceID: source.id)
         if selectedID == source.id { select(sources.first?.id) }
+        backUpIfAutomatic()
+    }
+
+    // MARK: iCloud backup
+
+    func backUp() { cloud.backUp(servers: sources, favorites: favorites) }
+
+    func backUpIfAutomatic() { cloud.backUpIfAutomatic(servers: sources, favorites: favorites) }
+
+    /// Adds the backed-up servers to this Apple TV. Servers that are only here stay.
+    func restoreBackup() {
+        guard let backup = cloud.saved else { return }
+        sources = backup.restored(into: sources)
+        saveFailed = !Store.save(sources)
+        favorites.formUnion(backup.favorites)
+        Favorites.save(favorites)
+        cloud.markSeen()
+        if currentSource == nil { select(sources.first?.id) }
+        Task { await rebuildIndex() }
     }
 
     // MARK: Loading
@@ -102,7 +130,8 @@ final class Library {
             allChannels = []
             accountInfo = nil
             group = ChannelIndex.allGroup
-            applyFilter()
+            await rebuildIndex()
+            if Task.isCancelled { return }
         }
         loadError = nil
         guide.clear()
@@ -110,12 +139,14 @@ final class Library {
         let filter = source.filter ?? SourceFilter()
 
         isLoading = true
+        var fromCache = false
         // The cached list goes up first so a big portal opens at once, then refreshes.
         if allChannels.isEmpty,
            let cached = await ChannelCache.load(sourceID: source.id, live: filter.live, movies: filter.movies),
            !Task.isCancelled {
             allChannels = cached
-            applyFilter()
+            fromCache = true
+            await rebuildIndex()
         }
         do {
             let fresh: [Channel]
@@ -131,12 +162,19 @@ final class Library {
             }
             // A newer load owns the state now, including isLoading.
             if Task.isCancelled { return }
-            allChannels = fresh
-            applyFilter()
+            // Usually nothing changed since last time; then leave the list on screen alone.
+            let shown = allChannels
+            let unchanged = await Task.detached(priority: .userInitiated) { shown == fresh }.value
+            if Task.isCancelled { return }
+            if !unchanged {
+                allChannels = fresh
+                await rebuildIndex()
+                if Task.isCancelled { return }
+            }
             if fresh.isEmpty {
                 loadError = filter.live || filter.movies ? "No channels found."
                     : "Live TV and Movies are both switched off for this server."
-            } else {
+            } else if !(unchanged && fromCache) {
                 ChannelCache.save(fresh, sourceID: source.id, live: filter.live, movies: filter.movies)
             }
         } catch {
@@ -146,9 +184,22 @@ final class Library {
         isLoading = false
     }
 
-    private func applyFilter() {
+    /// Filters, groups and sorts away from the main thread: with tens of thousands of
+    /// channels this takes long enough to freeze the remote.
+    private func rebuildIndex() async {
+        buildCount += 1
+        let build = buildCount
+        let channels = allChannels
         let filter = currentSource?.filter ?? SourceFilter()
-        index = ChannelIndex(channels: filter.apply(allChannels), filter: filter)
+        let built = await Task.detached(priority: .userInitiated) {
+            let index = ChannelIndex(channels: filter.apply(channels), filter: filter)
+            var positions: [String: [Int]] = Dictionary(minimumCapacity: index.channels.count)
+            for (i, channel) in index.channels.enumerated() { positions[channel.name, default: []].append(i) }
+            return (index: index, positions: positions)
+        }.value
+        guard build == buildCount else { return }   // a newer list or filter took over
+        index = built.index
+        positions = built.positions
         rebuildFavorites()
         rebuildRecents()
         if !categories.contains(group) { group = ChannelIndex.allGroup }
@@ -161,7 +212,13 @@ final class Library {
     }
 
     var channelsInGroup: [Channel] {
-        index.base(group: group, favorites: favoriteChannels, recents: recentChannels)
+        // Read only the list that is showing, so watching a channel (which reorders Recent)
+        // doesn't redraw every other category.
+        switch group {
+        case ChannelIndex.favoritesGroup: return favoriteChannels
+        case ChannelIndex.recentsGroup: return recentChannels
+        default: return index.base(group: group, favorites: [])
+        }
     }
 
     /// Every category the current server has, hidden ones included, for the server editor.
@@ -175,6 +232,7 @@ final class Library {
         if favorites.remove(key) == nil { favorites.insert(key) }
         Favorites.save(favorites)
         rebuildFavorites()
+        backUpIfAutomatic()
     }
 
     func removeRecent(_ channel: Channel) {
@@ -189,12 +247,14 @@ final class Library {
         let prefix = "\(selectedID.uuidString)|"
         let names = Set(favorites.compactMap { $0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : nil })
         favoriteNames = names
-        favoriteChannels = names.isEmpty ? [] : index.channels.filter { names.contains($0.name) }
+        favoriteChannels = names.flatMap { positions[$0] ?? [] }.sorted().map { index.channels[$0] }
     }
 
     private func rebuildRecents() {
         guard let selectedID else { recentChannels = []; return }
-        recentChannels = Recents.resolve(selectedID, from: recentsStore, in: index.channels)
+        recentChannels = (recentsStore[selectedID.uuidString] ?? []).compactMap { name in
+            positions[name]?.first.map { index.channels[$0] }
+        }
     }
 
     // MARK: Playback
@@ -205,12 +265,23 @@ final class Library {
         start(channel)
     }
 
-    /// Plays `channel` again from scratch, signing a fresh link where the portal needs one.
-    func start(_ channel: Channel) {
+    /// Plays `channel` from scratch. A delay shows its name at once but holds the stream back,
+    /// so stepping past channels quickly doesn't open every one on the way.
+    func start(_ channel: Channel, after delay: Duration = .zero) {
         signingTask?.cancel()
         signingTask = nil
         playError = nil
         watching = channel
+        guard delay > .zero else { return open(channel) }
+        signingTask = Task {
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, watching?.id == channel.id else { return }
+            open(channel)
+        }
+    }
+
+    /// Opens the stream, signing a fresh link where the portal needs one.
+    private func open(_ channel: Channel) {
         if let selectedID {
             Recents.record(selectedID, channelName: channel.name, in: &recentsStore)
             Recents.save(recentsStore)
@@ -240,7 +311,10 @@ final class Library {
     func zap(by offset: Int) {
         guard zapList.count > 1, let watching,
               let i = zapList.firstIndex(where: { $0.id == watching.id }) else { return }
-        start(zapList[(i + offset + zapList.count) % zapList.count])
+        let now = Date()
+        let isStepping = now.timeIntervalSince(lastZap) < 0.8
+        lastZap = now
+        start(zapList[(i + offset + zapList.count) % zapList.count], after: isStepping ? .milliseconds(350) : .zero)
     }
 
     func stopWatching() {
