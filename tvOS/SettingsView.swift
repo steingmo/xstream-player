@@ -163,12 +163,21 @@ struct SettingsView: View {
     }
 }
 
-private extension Source {
+extension Source {
     var kindLabel: String {
         switch kind {
         case .xtream: return "Xtream Codes"
         case .m3u: return "M3U playlist"
         case .xmlPortal: return "XML portal"
+        }
+    }
+
+    /// The same symbols as in the Mac app's sidebar.
+    var icon: String {
+        switch kind {
+        case .xtream: return "antenna.radiowaves.left.and.right"
+        case .m3u: return "doc.text"
+        case .xmlPortal: return "globe"
         }
     }
 }

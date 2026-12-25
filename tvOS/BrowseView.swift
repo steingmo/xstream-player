@@ -1,13 +1,13 @@
 import SwiftUI
 
-/// Categories, channels, and the guide for whichever channel is highlighted.
+/// Servers and categories, channels, and the guide for whichever channel is highlighted.
 struct BrowseView: View {
     @Environment(Library.self) private var library
     @State private var highlight = Highlight()
 
     var body: some View {
         HStack(alignment: .top, spacing: 40) {
-            categoryList
+            sidebar
                 .frame(width: 430)
                 .focusSection()
             channelList
@@ -20,21 +20,56 @@ struct BrowseView: View {
         .onChange(of: library.selectedID) { highlight.channel = nil }
     }
 
-    private var categoryList: some View {
-        List(library.categories, id: \.self) { name in
-            Button {
-                library.group = name
-            } label: {
-                HStack {
-                    Text(name).lineLimit(1)
-                    Spacer()
-                    if name == library.group {
-                        Image(systemName: "checkmark").font(.caption)
+    private var sidebar: some View {
+        List {
+            Section("Servers") {
+                ForEach(library.sources) { serverRow($0) }
+            }
+            Section {
+                ForEach(library.categories, id: \.self) { name in
+                    Button {
+                        library.group = name
+                    } label: {
+                        HStack {
+                            Text(name).lineLimit(1)
+                            Spacer()
+                            if name == library.group {
+                                Image(systemName: "checkmark").font(.caption)
+                            }
+                        }
                     }
                 }
+            } header: {
+                Text("Categories").padding(.bottom, 10)   // clear of the highlighted first row
             }
         }
         .roomForFocus()
+    }
+
+    private func serverRow(_ source: Source) -> some View {
+        let isSelected = source.id == library.selectedID
+        return Button {
+            library.select(source.id)
+        } label: {
+            HStack(spacing: 16) {
+                Image(systemName: source.icon).frame(width: 44)
+                Text(source.name).lineLimit(1)
+                Spacer()
+                if isSelected {
+                    if library.isLoading && library.index.channels.isEmpty {
+                        ProgressView()
+                    } else {
+                        Text(library.index.channels.count, format: .number)
+                            .font(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .fixedSize()   // a long name gives way, not the number
+                    }
+                    Image(systemName: "checkmark").font(.caption)
+                }
+            }
+        }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     @ViewBuilder
