@@ -1,0 +1,36 @@
+name: Build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./build.sh test
+      - run: ./build.sh
+
+  tv:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      # Device build without signing: proves the code compiles and links against the real tvOS libmpv.
+      - name: Build for Apple TV
+        run: |
+          set -o pipefail
+          xcodebuild build -project XstreamTV.xcodeproj -scheme XstreamTV -configuration Release \
+            -destination 'generic/platform=tvOS' -derivedDataPath build/tv \
+            CODE_SIGNING_ALLOWED=NO | tee build-tv.log | grep -E 'error:|warning: .*(tvOS|Sources)/|BUILD' \
+            || { tail -40 build-tv.log; exit 1; }

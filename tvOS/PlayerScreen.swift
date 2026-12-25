@@ -1,0 +1,436 @@
+import SwiftUI
+
+/// Full-screen playback, driven by the Siri Remote:
+/// - up / down: next / previous channel
+/// - left / right: skip in a film; left on live TV opens the channel list
+/// - select: controls · play/pause: pause · back: close the controls, then the player
+struct PlayerScreen: View {
+    private enum Panel: Hashable {
+        case channels, audio, subtitles, picture, buffer
+    }
+
+    private enum Focus: Hashable {
+        case surface, retry
+        case control(String)
+        case option(String)
+    }
+
+    @Environment(Library.self) private var library
+    @State private var showControls = false
+    @State private var showInfo = true
+    @State private var panel: Panel?
+    @State private var hideTask: Task<Void, Never>?
+    @State private var lastSkip = Date.distantPast
+    @State private var skipCount = 0
+    @FocusState private var focus: Focus?
+
+    private var player: PlayerController { library.player }
+    private var errorMessage: String? { library.playError ?? player.errorMessage }
+
+    /// Live streams can report a short seekable window; only films get a timeline.
+    private var canSkip: Bool { player.isSeekable && library.watching?.streamID == nil }
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            VideoSurface(controller: player).ignoresSafeArea()
+
+            surface
+
+            if let errorMessage {
+                errorCard(errorMessage)
+            } else if player.isLoading || player.isBuffering {
+                status
+            }
+
+            if player.showStats { stats }
+            if let message = player.osdMessage { toast(message) }
+
+            if errorMessage == nil && (showInfo || showControls || player.isPaused) && panel == nil {
+                VStack {
+                    Spacer()
+                    infoBar
+                }
+                .ignoresSafeArea()
+                .transition(.opacity)
+            }
+
+            if let panel {
+                HStack(spacing: 0) {
+                    if panel != .channels { Spacer() }
+                    sidePanel(panel)
+                    if panel == .channels { Spacer() }
+                }
+                .ignoresSafeArea()
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: showControls)
+        .animation(.easeInOut(duration: 0.2), value: showInfo)
+        .animation(.easeInOut(duration: 0.2), value: panel)
+        .onPlayPauseCommand {
+            player.togglePlayPause()
+            flashInfo()
+        }
+        .onExitCommand(perform: goBack)
+        .onAppear {
+            focus = .surface
+            flashInfo()
+        }
+        .onDisappear { hideTask?.cancel() }
+        .onChange(of: library.watching?.id) { flashInfo() }
+        .onChange(of: errorMessage) { _, message in
+            if message != nil {
+                panel = nil
+                showControls = false
+                moveFocus(to: .retry)
+            } else {
+                moveFocus(to: .surface)
+            }
+        }
+        .onChange(of: focus) {
+            if showControls && panel == nil { scheduleHide(after: 8) }   // still being used
+        }
+    }
+
+    // MARK: Remote
+
+    /// An invisible button that holds focus while nothing else is on screen, so it receives
+    /// the remote's arrows and select.
+    private var surface: some View {
+        Button {
+            showControls = true
+            scheduleHide(after: 8)
+            moveFocus(to: .control("channels"))
+        } label: {
+            Color.clear.contentShape(Rectangle())
+        }
+        .buttonStyle(InvisibleButtonStyle())
+        .focused($focus, equals: .surface)
+        .disabled(showControls || panel != nil || errorMessage != nil)
+        .onMoveCommand { direction in
+            switch direction {
+            case .up: library.zap(by: 1)
+            case .down: library.zap(by: -1)
+            case .left: if canSkip { skip(-1) } else { open(.channels) }
+            case .right: if canSkip { skip(1) } else { flashInfo() }
+            @unknown default: break
+            }
+        }
+        .ignoresSafeArea()
+        .accessibilityLabel("Show playback controls")
+    }
+
+    private func goBack() {
+        if panel != nil {
+            let wasFromControls = showControls
+            panel = nil
+            moveFocus(to: wasFromControls ? .control("channels") : .surface)
+            if wasFromControls { scheduleHide(after: 8) }
+        } else if showControls {
+            hideControls()
+        } else {
+            library.stopWatching()
+        }
+    }
+
+    /// Repeated presses take bigger steps, so crossing a whole film doesn't need 500 clicks.
+    private func skip(_ direction: Double) {
+        let now = Date()
+        skipCount = now.timeIntervalSince(lastSkip) < 1 ? skipCount + 1 : 0
+        lastSkip = now
+        let step: Double = skipCount < 4 ? 10 : skipCount < 8 ? 30 : 120
+        player.seek(by: direction * step)
+        flashInfo()
+    }
+
+    /// Focus can only move to a view that is already on screen and enabled, which is one
+    /// update after the state change that puts it there.
+    private func moveFocus(to target: Focus) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(50))
+            focus = target
+        }
+    }
+
+    private func flashInfo() {
+        showInfo = true
+        scheduleHide(after: 4)
+    }
+
+    private func scheduleHide(after seconds: Double) {
+        hideTask?.cancel()
+        hideTask = Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled, panel == nil else { return }
+            hideControls()
+        }
+    }
+
+    private func hideControls() {
+        hideTask?.cancel()
+        showInfo = false
+        guard showControls else { return }
+        showControls = false
+        moveFocus(to: .surface)
+    }
+
+    private func open(_ target: Panel) {
+        hideTask?.cancel()
+        panel = target
+        let selected: String
+        switch target {
+        case .channels: selected = library.watching?.id ?? ""
+        case .audio: selected = player.audioTracks.first(where: \.selected).map { "\($0.id)" } ?? ""
+        case .subtitles: selected = player.subtitleTracks.first(where: \.selected).map { "\($0.id)" } ?? "off"
+        case .picture: selected = "aspect-\(player.aspectMode.rawValue)"
+        case .buffer: selected = player.bufferProfile.rawValue
+        }
+        moveFocus(to: .option(selected))
+    }
+
+    // MARK: Bottom bar
+
+    private var infoBar: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            HStack(alignment: .center, spacing: 28) {
+                LogoImage(url: library.watching?.logo, width: 150, height: 90, placeholderFont: .largeTitle)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 18) {
+                        Text(library.watching?.name ?? "").font(.title3).bold().lineLimit(1)
+                        if player.isPaused { Image(systemName: "pause.fill") }
+                        if let info = player.videoInfo {
+                            Text(info).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    if let channel = library.watching, let now = library.guide.now(channel) {
+                        Text("\(now.timeSpan)   \(now.title)").font(.callout).lineLimit(1)
+                        ProgrammeBar(programme: now, date: library.guide.clock)
+                            .frame(maxWidth: 700)
+                    }
+                }
+                Spacer()
+            }
+            if canSkip { timeline }
+            if showControls { controls }
+        }
+        .padding(.horizontal, 80)
+        .padding(.top, 90)
+        .padding(.bottom, 60)
+        .background(LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom))
+        .environment(\.colorScheme, .dark)
+    }
+
+    private var timeline: some View {
+        HStack(spacing: 20) {
+            Text(clock(player.position))
+            ProgressView(value: min(player.position, player.duration), total: max(player.duration, 1))
+            Text("-" + clock(max(player.duration - player.position, 0)))
+        }
+        .font(.caption)
+        .monospacedDigit()
+    }
+
+    private var controls: some View {
+        HStack(spacing: 24) {
+            control("channels", "Channels", "list.bullet") { open(.channels) }
+            if let channel = library.watching {
+                let starred = library.isFavorite(channel)
+                control("favorite", starred ? "Unfavorite" : "Favorite", starred ? "star.fill" : "star") {
+                    library.toggleFavorite(channel)
+                }
+            }
+            if player.audioTracks.count > 1 {
+                control("audio", "Audio", "waveform") { open(.audio) }
+            }
+            if !player.subtitleTracks.isEmpty {
+                control("subtitles", "Subtitles", "captions.bubble") { open(.subtitles) }
+            }
+            control("picture", "Picture", "aspectratio") { open(.picture) }
+            control("buffer", "Buffer", "gauge.with.dots.needle.50percent") { open(.buffer) }
+            control("reload", "Reload", "arrow.clockwise") {
+                if let channel = library.watching { library.start(channel) }
+            }
+        }
+        .focusSection()
+    }
+
+    private func control(_ id: String, _ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon).font(.callout)
+        }
+        .focused($focus, equals: .control(id))
+    }
+
+    // MARK: Side panel
+
+    private func sidePanel(_ panel: Panel) -> some View {
+        ScrollViewReader { proxy in
+            List { options(panel) }
+                .onAppear {
+                    if panel == .channels, let id = library.watching?.id {
+                        proxy.scrollTo(id, anchor: .center)
+                    }
+                }
+        }
+        .padding(.vertical, 60)
+        .padding(.horizontal, 50)
+        .frame(width: panel == .channels ? 820 : 640)
+        .frame(maxHeight: .infinity)
+        .background(.black.opacity(0.82))
+        .environment(\.colorScheme, .dark)
+    }
+
+    @ViewBuilder
+    private func options(_ panel: Panel) -> some View {
+        switch panel {
+        case .channels:
+            ForEach(library.zapList) { channel in
+                Button {
+                    library.start(channel)
+                } label: {
+                    ChannelLabel(channel: channel, guide: library.guide, server: library.currentServer,
+                                 isFavorite: library.isFavorite(channel))
+                }
+                .focused($focus, equals: .option(channel.id))
+            }
+        case .audio:
+            Section("Audio") {
+                ForEach(player.audioTracks) { track in
+                    option("\(track.id)", track.title, selected: track.selected) { player.selectAudio(id: track.id) }
+                }
+            }
+        case .subtitles:
+            Section("Subtitles") {
+                option("off", "Off", selected: !player.subtitleTracks.contains(where: \.selected)) {
+                    player.selectSubtitle(id: nil)
+                }
+                ForEach(player.subtitleTracks) { track in
+                    option("\(track.id)", track.title, selected: track.selected) { player.selectSubtitle(id: track.id) }
+                }
+            }
+        case .picture:
+            Section("Aspect Ratio") {
+                ForEach(AspectMode.allCases) { mode in
+                    option("aspect-\(mode.rawValue)", mode.label, selected: player.aspectMode == mode) {
+                        player.aspectMode = mode
+                    }
+                }
+            }
+            Section("Deinterlace") {
+                ForEach(DeinterlaceMode.allCases) { mode in
+                    option("deinterlace-\(mode.rawValue)", mode.label, selected: player.deinterlace == mode) {
+                        player.deinterlace = mode
+                    }
+                }
+            }
+            Section {
+                option("stats", "Show Stream Details", selected: player.showStats) { player.showStats.toggle() }
+            }
+        case .buffer:
+            Section("Buffer") {
+                ForEach(BufferProfile.allCases) { profile in
+                    option(profile.rawValue, profile.label, detail: profile.summary,
+                           selected: player.bufferProfile == profile) {
+                        player.bufferProfile = profile
+                    }
+                }
+            }
+        }
+    }
+
+    private func option(_ id: String, _ title: String, detail: String? = nil, selected: Bool,
+                        action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                    if let detail { Text(detail).font(.caption2).foregroundStyle(.secondary) }
+                }
+                Spacer()
+                if selected { Image(systemName: "checkmark") }
+            }
+        }
+        .focused($focus, equals: .option(id))
+    }
+
+    // MARK: Overlays
+
+    private var status: some View {
+        HStack(spacing: 20) {
+            ProgressView()
+            Text(player.reconnectAttempt > 0
+                 ? "Reconnecting (\(player.reconnectAttempt)/\(PlayerController.maxReconnectAttempts))…"
+                 : player.isLoading ? "Connecting…" : "Buffering…")
+        }
+        .padding(.horizontal, 40)
+        .padding(.vertical, 24)
+        .background(.ultraThinMaterial, in: Capsule())
+        .environment(\.colorScheme, .dark)
+    }
+
+    private func errorCard(_ message: String) -> some View {
+        VStack(spacing: 28) {
+            Image(systemName: "exclamationmark.triangle.fill").font(.largeTitle).foregroundStyle(.yellow)
+            Text(message).multilineTextAlignment(.center).frame(maxWidth: 900)
+            HStack(spacing: 30) {
+                Button("Try Again") {
+                    if let channel = library.watching { library.start(channel) }
+                }
+                .focused($focus, equals: .retry)
+                if library.zapList.count > 1 {
+                    Button("Next Channel") { library.zap(by: 1) }
+                }
+                Button("Close") { library.stopWatching() }
+            }
+        }
+        .padding(60)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 30))
+        .environment(\.colorScheme, .dark)
+        .focusSection()
+    }
+
+    private func toast(_ message: String) -> some View {
+        VStack {
+            Text(message)
+                .font(.callout)
+                .padding(.horizontal, 32)
+                .padding(.vertical, 16)
+                .background(.ultraThinMaterial, in: Capsule())
+                .environment(\.colorScheme, .dark)
+            Spacer()
+        }
+        .padding(.top, 20)
+    }
+
+    private var stats: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if player.videoWidth > 0 {
+                Text("Video: \(player.videoWidth)×\(player.videoHeightValue) @ \(player.videoFPS, specifier: "%.1f") fps")
+            }
+            if let info = player.videoInfo {
+                Text("Codec: \(info) · \(player.videoBitrate / 1_000_000, specifier: "%.1f") Mbps")
+            }
+            if let codec = player.audioCodec { Text("Audio: \(codec) (\(player.audioChannels) ch)") }
+            Text("Buffer: \(player.bufferSeconds, specifier: "%.1f") s (\(player.bufferProfileDisplayLabel))")
+            Text("Dropped frames: \(player.droppedFrames)")
+        }
+        .font(.caption2)
+        .monospaced()
+        .foregroundStyle(.white)
+        .padding(20)
+        .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 16))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func clock(_ seconds: Double) -> String {
+        let total = Int(seconds)
+        let (h, m, s) = (total / 3600, total / 60 % 60, total % 60)
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+    }
+}
+
+/// A custom style draws no focus highlight, so the video is never tinted or scaled.
+private struct InvisibleButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
