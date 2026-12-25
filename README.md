@@ -99,7 +99,8 @@ The same channel lists, guide and mpv playback, redesigned for the Siri Remote. 
 tvOS 17 or later, and Xcode 26 on the Mac that builds it.
 
 1. Open `XstreamTV.xcodeproj` and let it fetch MPVKit.
-2. Select the **XstreamTV** target ▸ *Signing & Capabilities* and pick your team.
+2. Select the **XstreamTV** target ▸ *Signing & Capabilities*. It is set to the
+   maintainer's team; pick your own if you are building a copy.
 3. Choose your Apple TV (or an Apple TV simulator) at the top and press Run.
    To pair a real one: on the Apple TV open *Settings ▸ Remotes and Devices ▸ Remote App
    and Devices*, then in Xcode open *Window ▸ Devices and Simulators*.
