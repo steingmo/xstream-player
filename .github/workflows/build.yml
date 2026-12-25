@@ -1,0 +1,68 @@
+name: Build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./build.sh test
+      - run: ./build.sh
+
+  tv:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      # Device build without signing: proves the code compiles and links against the real tvOS libmpv.
+      - name: Build for Apple TV
+        run: |
+          set -o pipefail
+          xcodebuild build -project XstreamTV.xcodeproj -scheme XstreamTV -configuration Release \
+            -destination 'generic/platform=tvOS' -derivedDataPath build/tv \
+            CODE_SIGNING_ALLOWED=NO | tee build-tv.log | grep -E 'error:|warning: .*(tvOS|Sources)/|BUILD' \
+            || { tail -40 build-tv.log; exit 1; }
+
+  # Starts the app in a simulator, so a crash on launch fails the check.
+  tv-launch:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild build -project XstreamTV.xcodeproj -scheme XstreamTV -configuration Debug \
+            -destination 'generic/platform=tvOS Simulator' -derivedDataPath build/tv ARCHS=arm64 \
+            | tee build-tv.log | grep -E 'error:|BUILD' || { tail -40 build-tv.log; exit 1; }
+      - name: Launch
+        run: |
+          APP=build/tv/Build/Products/Debug-appletvsimulator/Xstream.app
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          print(next(d["udid"] for r, ds in json.load(sys.stdin)["devices"].items() if "tvOS" in r for d in ds))')
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch "$UDID" com.steingrimosa.xstream.tv
+          sleep 20
+          xcrun simctl io "$UDID" screenshot tv.png
+          xcrun simctl spawn "$UDID" launchctl list | grep com.steingrimosa.xstream.tv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: apple-tv-screenshot
+          path: tv.png
+          if-no-files-found: ignore

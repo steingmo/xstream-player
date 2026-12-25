@@ -1,0 +1,107 @@
+import ImageIO
+import SwiftUI
+
+// MARK: - Channel Logos
+
+#if canImport(AppKit)
+typealias PlatformImage = NSImage
+#else
+typealias PlatformImage = UIImage
+#endif
+
+/// Downsamples channel logos to thumbnail pixel size off the main thread and keeps a bounded
+/// in-memory cache so scrolling 30k-channel lists doesn't decode full-res PNGs on every row.
+final class LogoCache: @unchecked Sendable {
+    static let shared = LogoCache()
+
+    private let cache: NSCache<NSString, PlatformImage> = {
+        let c = NSCache<NSString, PlatformImage>()
+        c.countLimit = 500
+        c.totalCostLimit = 30_000_000
+        return c
+    }()
+
+    private func key(_ url: URL, _ maxPixelSize: Int) -> NSString {
+        "\(maxPixelSize)|\(url.absoluteString)" as NSString
+    }
+
+    func cached(for url: URL, maxPixelSize: Int) -> PlatformImage? {
+        cache.object(forKey: key(url, maxPixelSize))
+    }
+
+    func image(for url: URL, maxPixelSize: Int) async -> PlatformImage? {
+        let k = key(url, maxPixelSize)
+        if let hit = cache.object(forKey: k) { return hit }
+        guard let (data, response) = try? await URLSession.shared.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode ?? 200 < 400,
+              !Task.isCancelled else { return nil }
+
+        let downsampled: (PlatformImage, Int)? = await Task.detached(priority: .utility) {
+            Self.downsample(data: data, maxPixelSize: maxPixelSize)
+        }.value
+        guard let (img, cost) = downsampled, !Task.isCancelled else { return nil }
+        cache.setObject(img, forKey: k, cost: cost)
+        return img
+    }
+
+    private static func downsample(data: Data, maxPixelSize: Int) -> (PlatformImage, Int)? {
+        let sourceOpts = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let src = CGImageSourceCreateWithData(data as CFData, sourceOpts) else { return nil }
+        let thumbOpts = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+        ] as CFDictionary
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts) else { return nil }
+        #if canImport(AppKit)
+        let img = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        #else
+        let img = UIImage(cgImage: cg)
+        #endif
+        return (img, cg.width * cg.height * 4)
+    }
+}
+
+struct LogoImage: View {
+    let url: URL?
+    let width: CGFloat
+    let height: CGFloat
+    var placeholderFont: Font = .body
+
+    @State private var image: PlatformImage?
+
+    private var maxPixelSize: Int { Int(max(width, height) * 2) }
+
+    private func platformImage(_ image: PlatformImage) -> Image {
+        #if canImport(AppKit)
+        Image(nsImage: image)
+        #else
+        Image(uiImage: image)
+        #endif
+    }
+
+    var body: some View {
+        Group {
+            if let image = image ?? url.flatMap({ LogoCache.shared.cached(for: $0, maxPixelSize: maxPixelSize) }) {
+                platformImage(image)
+                    .resizable()
+                    .scaledToFit()
+            } else {
+                Image(systemName: "tv")
+                    .font(placeholderFont)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: width, height: height)
+        .task(id: url) {
+            guard let url else { image = nil; return }
+            if let hit = LogoCache.shared.cached(for: url, maxPixelSize: maxPixelSize) {
+                image = hit
+                return
+            }
+            image = nil
+            image = await LogoCache.shared.image(for: url, maxPixelSize: maxPixelSize)
+        }
+    }
+}

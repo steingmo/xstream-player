@@ -7,7 +7,7 @@ APP="build/Xstream.app"
 if [ "$1" = "test" ]; then
   # The parser checks don't touch Sparkle, so they compile straight with swiftc.
   mkdir -p build
-  swiftc -target "$(uname -m)-apple-macos14.0" -o build/tests Sources/Xtream.swift Tests/main.swift
+  swiftc -target "$(uname -m)-apple-macos14.0" -o build/tests Sources/Shared/Xtream.swift Sources/CloudSync.swift Tests/main.swift
   exec ./build/tests
 fi
 

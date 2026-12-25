@@ -1,4 +1,3 @@
-import ImageIO
 import Sparkle
 import SwiftUI
 import UniformTypeIdentifiers
@@ -306,7 +305,9 @@ struct ContentView: View {
         }
     }
 
-    var body: some View {
+    /// The window's content. `body` is split in three because the compiler gives up on
+    /// type-checking the layout and every modifier as one expression.
+    private var layout: some View {
         ZStack {
             NavigationSplitView {
                 VStack(spacing: 0) {
@@ -579,6 +580,10 @@ struct ContentView: View {
             .zIndex(20)
         }
         }
+    }
+
+    private var playbackWiring: some View {
+        layout
         .onAppear {
             // Pull any newer iCloud Drive sync file on startup before selecting a source.
             _ = try? CloudSync.pullIfNeeded(force: false, mergeWithLocal: false)
@@ -636,6 +641,10 @@ struct ContentView: View {
             closeMiniPlayer()
             if player.isActive { player.stop() }
         }
+    }
+
+    var body: some View {
+        playbackWiring
         .onReceive(NotificationCenter.default.publisher(for: .xstreamPlaybackPreferencesChanged)) { _ in
             player.syncPreferencesFromDefaults()
         }
@@ -2092,91 +2101,6 @@ struct AccountDetailsGrid: View {
         }
         .font(.caption)
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// Downsamples channel logos to thumbnail pixel size off the main thread and keeps a bounded
-/// in-memory cache so scrolling 30k-channel lists doesn't decode full-res PNGs on every row.
-final class LogoCache: @unchecked Sendable {
-    static let shared = LogoCache()
-
-    private let cache: NSCache<NSString, NSImage> = {
-        let c = NSCache<NSString, NSImage>()
-        c.countLimit = 500
-        c.totalCostLimit = 30_000_000
-        return c
-    }()
-
-    private func key(_ url: URL, _ maxPixelSize: Int) -> NSString {
-        "\(maxPixelSize)|\(url.absoluteString)" as NSString
-    }
-
-    func cached(for url: URL, maxPixelSize: Int) -> NSImage? {
-        cache.object(forKey: key(url, maxPixelSize))
-    }
-
-    func image(for url: URL, maxPixelSize: Int) async -> NSImage? {
-        let k = key(url, maxPixelSize)
-        if let hit = cache.object(forKey: k) { return hit }
-        guard let (data, response) = try? await URLSession.shared.data(from: url),
-              (response as? HTTPURLResponse)?.statusCode ?? 200 < 400,
-              !Task.isCancelled else { return nil }
-
-        let downsampled: (NSImage, Int)? = await Task.detached(priority: .utility) {
-            Self.downsample(data: data, maxPixelSize: maxPixelSize)
-        }.value
-        guard let (img, cost) = downsampled, !Task.isCancelled else { return nil }
-        cache.setObject(img, forKey: k, cost: cost)
-        return img
-    }
-
-    private static func downsample(data: Data, maxPixelSize: Int) -> (NSImage, Int)? {
-        let sourceOpts = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let src = CGImageSourceCreateWithData(data as CFData, sourceOpts) else { return nil }
-        let thumbOpts = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
-        ] as CFDictionary
-        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts) else { return nil }
-        let img = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-        return (img, cg.width * cg.height * 4)
-    }
-}
-
-struct LogoImage: View {
-    let url: URL?
-    let width: CGFloat
-    let height: CGFloat
-    var placeholderFont: Font = .body
-
-    @State private var image: NSImage?
-
-    private var maxPixelSize: Int { Int(max(width, height) * 2) }
-
-    var body: some View {
-        Group {
-            if let image = image ?? url.flatMap({ LogoCache.shared.cached(for: $0, maxPixelSize: maxPixelSize) }) {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFit()
-            } else {
-                Image(systemName: "tv")
-                    .font(placeholderFont)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .frame(width: width, height: height)
-        .task(id: url) {
-            guard let url else { image = nil; return }
-            if let hit = LogoCache.shared.cached(for: url, maxPixelSize: maxPixelSize) {
-                image = hit
-                return
-            }
-            image = nil
-            image = await LogoCache.shared.image(for: url, maxPixelSize: maxPixelSize)
-        }
     }
 }
 

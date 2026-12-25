@@ -294,4 +294,10 @@ if case .xtream(let srv) = decodedSync.sources.first(where: { $0.id == s1.id })?
     assertionFailure("expected xtream source with preserved password")
 }
 
+// Playlist links (the only kind of playlist Apple TV can use) versus file paths
+assert(remotePlaylistURL("http://x.example/get.php?type=m3u_plus")?.host == "x.example")
+assert(remotePlaylistURL(" https://x.example/list.m3u \n") != nil)
+assert(remotePlaylistURL("/Users/me/list.m3u") == nil)
+assert(remotePlaylistURL("http://") == nil)
+
 print("ok — \(cs.count) channels parsed, all checks passed")

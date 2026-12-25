@@ -93,6 +93,26 @@ Needs Xcode's command-line tools. One dependency (Sparkle, for updates), no
 The icon is generated, not checked in as artwork alone — edit
 `Resources/make-icon.swift` and run `Resources/make-icon.sh`.
 
+## Apple TV
+
+The same channel lists, guide and mpv playback, redesigned for the Siri Remote. Needs
+tvOS 17 or later, and Xcode 26 on the Mac that builds it.
+
+1. Open `XstreamTV.xcodeproj` and let it fetch MPVKit.
+2. Select the **XstreamTV** target ▸ *Signing & Capabilities*. It is set to the
+   maintainer's team; pick your own if you are building a copy.
+3. Choose your Apple TV (or an Apple TV simulator) at the top and press Run.
+   To pair a real one: on the Apple TV open *Settings ▸ Remotes and Devices ▸ Remote App
+   and Devices*, then in Xcode open *Window ▸ Devices and Simulators*.
+
+In the player: up/down changes channel, left opens the channel list on live TV, left/right
+skips in a film, select shows the controls, back closes them.
+
+It shares `Sources/Shared` with the Mac app; everything else lives in `tvOS/`. Differences
+from the Mac: playlists are added by link rather than file, servers are kept in the Apple
+TV's Keychain, and there is no VLC handoff, M3U export or sync with the Mac. HDR streams
+are shown in SDR.
+
 ## Note
 
 Xstream is a channel browser, not a player. It ships with no channels, no playlists, and no provider —
