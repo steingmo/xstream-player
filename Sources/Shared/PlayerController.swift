@@ -859,8 +859,14 @@ final class PlayerController {
                     }
 
                 case MPV_EVENT_PLAYBACK_RESTART:
+                    // mpv reports these only when they change, which they don't when the next
+                    // channel's sound has the same layout, and play() has just cleared them.
+                    let channels = Self.getInt(handle, "audio-params/channel-count")
+                    let sampleRate = Self.getInt(handle, "audio-params/samplerate")
                     Task { @MainActor [weak self] in
                         guard let self, self.isActive else { return }
+                        if let channels { self.audioChannels = channels }
+                        if let sampleRate { self.format.sampleRate = sampleRate }
                         self.isLoading = false
                         self.isBuffering = false
                         self.hasStartedPlayback = true
@@ -1137,6 +1143,11 @@ final class PlayerController {
         guard let cstr = mpv_get_property_string(handle, name) else { return nil }
         defer { mpv_free(cstr) }
         return String(cString: cstr)
+    }
+
+    private nonisolated static func getInt(_ handle: OpaquePointer, _ name: String) -> Int64? {
+        var value: Int64 = 0
+        return mpv_get_property(handle, name, MPV_FORMAT_INT64, &value) >= 0 ? value : nil
     }
 
     private nonisolated static func readTracks(_ handle: OpaquePointer) -> (audio: [MediaTrack], subtitles: [MediaTrack]) {

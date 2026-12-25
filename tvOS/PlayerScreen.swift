@@ -36,7 +36,7 @@ struct PlayerScreen: View {
         ZStack {
             Color.black.ignoresSafeArea()
             VideoSurface(controller: player).ignoresSafeArea()
-            ArrowPressWatcher(presses: arrows)
+            RemoteWatcher(arrows: arrows, onBack: goBack)
 
             surface
 
@@ -85,7 +85,6 @@ struct PlayerScreen: View {
             player.togglePlayPause()
             flashInfo()
         }
-        .onExitCommand(perform: goBack)
         .onAppear {
             focus = .surface
             flashInfo()
