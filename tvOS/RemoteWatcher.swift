@@ -15,8 +15,8 @@ final class ArrowPresses {
 }
 
 /// The two things about the remote that SwiftUI doesn't tell the player: whether a move was a
-/// click, and that Back was pressed. The system closes a full-screen cover on Back before
-/// `onExitCommand` runs, so Back would always stop the video instead of closing a panel.
+/// click, and that Back was pressed. The system also closes a full-screen cover on Back;
+/// taking the press here makes sure it closes an open panel first, not the whole player.
 struct RemoteWatcher: UIViewRepresentable {
     let arrows: ArrowPresses
     let onBack: () -> Void
