@@ -61,7 +61,7 @@ struct RootView: View {
             Image(systemName: "play.tv")
                 .font(.system(size: 110))
                 .foregroundStyle(.tint)
-            Text("Welcome to Xstream").font(.title).bold()
+            Text("Welcome to Zaplivo").font(.title).bold()
             Text("Add the server or playlist link from your TV provider to get started.\nYour iPhone can act as the keyboard while you type.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)

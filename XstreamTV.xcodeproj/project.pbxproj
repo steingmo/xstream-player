@@ -11,7 +11,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		A10000000000000000000003 /* Xstream.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Xstream.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000003 /* Zaplivo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Zaplivo.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -65,7 +65,7 @@
 		A10000000000000000000009 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				A10000000000000000000003 /* Xstream.app */,
+				A10000000000000000000003 /* Zaplivo.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -94,7 +94,7 @@
 				A10000000000000000000002 /* MPVKit */,
 			);
 			productName = XstreamTV;
-			productReference = A10000000000000000000003 /* Xstream.app */;
+			productReference = A10000000000000000000003 /* Zaplivo.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -215,7 +215,7 @@
 				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.steingrimosa.xstream.tv;
 				PRODUCT_MODULE_NAME = XstreamTV;
-				PRODUCT_NAME = Xstream;
+				PRODUCT_NAME = Zaplivo;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 			};
 			name = Debug;
@@ -236,7 +236,7 @@
 				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.steingrimosa.xstream.tv;
 				PRODUCT_MODULE_NAME = XstreamTV;
-				PRODUCT_NAME = Xstream;
+				PRODUCT_NAME = Zaplivo;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 			};
 			name = Release;

@@ -49,7 +49,7 @@ jobs:
             | tee build-tv.log | grep -E 'error:|BUILD' || { tail -40 build-tv.log; exit 1; }
       - name: Launch
         run: |
-          APP=build/tv/Build/Products/Debug-appletvsimulator/Xstream.app
+          APP=build/tv/Build/Products/Debug-appletvsimulator/Zaplivo.app
           UDID=$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
           print(next(d["udid"] for r, ds in json.load(sys.stdin)["devices"].items() if "tvOS" in r for d in ds))')

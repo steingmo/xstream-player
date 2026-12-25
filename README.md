@@ -95,8 +95,9 @@ The icon is generated, not checked in as artwork alone — edit
 
 ## Apple TV
 
-The same channel lists, guide and mpv playback, redesigned for the Siri Remote. Needs
-tvOS 17 or later, and Xcode 26 on the Mac that builds it.
+The Apple TV app is called **Zaplivo**, because other apps on the App Store already use
+names like Xstream. It has the same channel lists, guide and mpv playback, redesigned for
+the Siri Remote. Needs tvOS 17 or later, and Xcode 26 on the Mac that builds it.
 
 1. Open `XstreamTV.xcodeproj` and let it fetch MPVKit.
 2. Select the **XstreamTV** target ▸ *Signing & Capabilities*. It is set to the
