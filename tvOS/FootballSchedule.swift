@@ -11,9 +11,9 @@ final class FootballSchedule {
         let broadcasts: [Broadcast]
     }
 
-    private static let maxAge: TimeInterval = 6 * 3600
-    private static let window: TimeInterval = 48 * 3600
-    private static let maxChannelsAsked = 150
+    private nonisolated static let maxAge: TimeInterval = 6 * 3600
+    private nonisolated static let window: TimeInterval = 48 * 3600
+    private nonisolated static let maxChannelsAsked = 150
 
     private(set) var matches: [Match] = []
     private(set) var isLoading = false
