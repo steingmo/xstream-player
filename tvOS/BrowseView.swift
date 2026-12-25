@@ -25,7 +25,7 @@ struct BrowseView: View {
             Section("Servers") {
                 ForEach(library.sources) { serverRow($0) }
             }
-            Section("Categories") {
+            Section {
                 ForEach(library.categories, id: \.self) { name in
                     Button {
                         library.group = name
@@ -39,6 +39,8 @@ struct BrowseView: View {
                         }
                     }
                 }
+            } header: {
+                Text("Categories").padding(.bottom, 10)   // clear of the highlighted first row
             }
         }
         .roomForFocus()
@@ -61,6 +63,7 @@ struct BrowseView: View {
                             .font(.caption)
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
+                            .fixedSize()   // a long name gives way, not the number
                     }
                     Image(systemName: "checkmark").font(.caption)
                 }
