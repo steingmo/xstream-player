@@ -17,6 +17,7 @@ struct BrowseView: View {
             GuidePanel(channel: highlighted)
                 .frame(width: 460)
         }
+        .clipShape(BelowTabBar())
         .onChange(of: focused) { _, id in
             if let id { highlighted = library.index.byID[id] }
         }
@@ -212,6 +213,12 @@ private struct GuidePanel: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, 20)
     }
+}
+
+/// Keeps scrolled rows from showing behind the tab bar, while leaving room at the sides for
+/// the highlighted row to grow.
+private struct BelowTabBar: Shape {
+    func path(in rect: CGRect) -> Path { Path(rect.insetBy(dx: -80, dy: -12)) }
 }
 
 extension View {

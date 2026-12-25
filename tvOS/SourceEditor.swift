@@ -50,7 +50,7 @@ struct SourceEditor: View {
                         ForEach(Kind.allCases) { Text($0.rawValue).tag($0) }
                     }
                     .pickerStyle(.segmented)
-                    TextField("Name (optional)", text: $name)
+                    TextField("Name (optional)", text: $name).font(.body)
                 }
                 Section("Sign In") { fields }
 
@@ -108,7 +108,7 @@ struct SourceEditor: View {
 
     private func address(_ title: String, _ text: Binding<String>) -> some View {
         TextField(title, text: text)
-            .font(.body)   // otherwise a typed address is drawn larger than the other fields
+            .font(.body)   // without this, tvOS draws typed text in a different size per field
             .keyboardType(.URL)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
@@ -117,10 +117,12 @@ struct SourceEditor: View {
     @ViewBuilder
     private func login(_ username: Binding<String>, _ password: Binding<String>) -> some View {
         TextField("Username", text: username)
+            .font(.body)
             .textContentType(.username)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
         SecureField("Password", text: password)
+            .font(.body)
             .textContentType(.password)
     }
 
