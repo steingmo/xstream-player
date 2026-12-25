@@ -111,9 +111,10 @@ In the player: clicking up/down changes channel, swiping down shows the stream's
 in a film, select shows the controls, back closes them.
 
 The *Football* page lists the matches that are on now and in the next two days, each with the
-channels that show it. It reads them from an Xtream portal's complete guide (`xmltv.php`), or
-from the sports channels' own guides where the portal has no complete one, so it is only as
-good as what the provider sends.
+channels in your list that show it. Fixtures come from [liveonsat.com](https://liveonsat.com),
+which names the channels of every country, and [steingmo.github.io/pl](https://steingmo.github.io/pl/).
+Matches found in an Xtream portal's own guide are added to them. Both sites are read at most
+every six hours, and only when the page is open.
 
 When a live channel freezes or won't start, Zaplivo moves to the same channel in another
 quality, from the same country. *Settings ▸ Automatic Backup Channel* turns that off.

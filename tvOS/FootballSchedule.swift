@@ -1,14 +1,15 @@
 import Foundation
 import Observation
 
-/// The football page's data: downloads the portal's guide, keeps the matches, and pairs them
-/// with the channels in the list.
+/// The football page's data: fixtures from two websites and the matches in the portal's own
+/// guide, paired with the channels in the list.
 @MainActor
 @Observable
 final class FootballSchedule {
     private struct Saved: Codable {
         let fetchedAt: Date
         let broadcasts: [Broadcast]
+        let fixtures: [Fixture]
     }
 
     private nonisolated static let maxAge: TimeInterval = 6 * 3600
@@ -21,27 +22,24 @@ final class FootballSchedule {
     private(set) var fetchedAt: Date?
 
     @ObservationIgnored private var broadcasts: [Broadcast] = []
+    @ObservationIgnored private var fixtures: [Fixture] = []
     @ObservationIgnored private var sourceID: Source.ID?
 
     /// Call when the channel list or the server changes. Downloads only when the last guide is
     /// old or `force` is set.
     func update(source: Source?, channels: [Channel], guide: Guide, force: Bool = false) async {
-        guard let source, case .xtream(let server) = source.kind else {
-            sourceID = source?.id
-            broadcasts = []
-            matches = []
-            fetchedAt = nil
-            problem = nil
-            return
-        }
+        guard let source else { return }
         if sourceID != source.id {
             sourceID = source.id
             broadcasts = []
+            fixtures = []
             matches = []
             fetchedAt = nil
+            problem = nil
             if let saved = await Self.load(source.id) {
                 guard sourceID == source.id else { return }
                 broadcasts = saved.broadcasts
+                fixtures = saved.fixtures
                 fetchedAt = saved.fetchedAt
             }
         }
@@ -53,40 +51,46 @@ final class FootballSchedule {
         isLoading = true
         defer { isLoading = false }
         problem = nil
-        var failure: Error?
-        var found: [Broadcast] = []
-        do {
-            found = try await Self.download(server)
-        } catch {
-            failure = error
-        }
+        let found = await Self.downloadFixtures()
         if Task.isCancelled { return }
-        var paired = await Self.pair(found, channels)
-        if paired.allSatisfy({ $0.start == nil }) {
-            // No complete guide, or one that doesn't fit the channels: ask the sports channels themselves.
-            found = await askChannels(channels, server: server, guide: guide)
-            if Task.isCancelled { return }
-            paired = await Self.pair(found, channels)
-            if found.isEmpty, let failure { problem = failure.localizedDescription }
+        if !found.isEmpty { fixtures = found }   // the old list beats none
+        await pair(with: channels)               // the guide can take minutes, so show these first
+        if Task.isCancelled { return }
+
+        if case .xtream(let server) = source.kind {
+            do {
+                var guideMatches = try await Self.download(server)
+                if Task.isCancelled { return }
+                if await Self.pair(guideMatches, [], channels).allSatisfy({ $0.start == nil }) {
+                    // A guide that doesn't fit the channels.
+                    guideMatches = await askChannels(channels, server: server, guide: guide)
+                }
+                if Task.isCancelled { return }
+                broadcasts = guideMatches
+            } catch {
+                if Task.isCancelled { return }
+                let asked = await askChannels(channels, server: server, guide: guide)
+                if Task.isCancelled { return }
+                if !asked.isEmpty { broadcasts = asked }
+                if found.isEmpty && asked.isEmpty { problem = error.localizedDescription }
+            }
+        } else if found.isEmpty {
+            problem = "Couldn't reach the fixture lists."
         }
-        guard !Task.isCancelled, sourceID == source.id else { return }
-        if found.isEmpty && !broadcasts.isEmpty && problem != nil { return }   // the old list beats none
-        broadcasts = found
-        matches = paired
-        if problem == nil {
-            fetchedAt = Date()
-            Self.save(Saved(fetchedAt: Date(), broadcasts: found), source.id)
-        }
+        await pair(with: channels)
+        guard !Task.isCancelled, sourceID == source.id, problem == nil else { return }
+        fetchedAt = Date()
+        Self.save(Saved(fetchedAt: Date(), broadcasts: broadcasts, fixtures: fixtures), source.id)
     }
 
     private func pair(with channels: [Channel]) async {
-        let result = await Self.pair(broadcasts, channels)
+        let result = await Self.pair(broadcasts, fixtures, channels)
         if !Task.isCancelled && result != matches { matches = result }
     }
 
-    private static func pair(_ broadcasts: [Broadcast], _ channels: [Channel]) async -> [Match] {
+    private static func pair(_ broadcasts: [Broadcast], _ fixtures: [Fixture], _ channels: [Channel]) async -> [Match] {
         await Task.detached(priority: .userInitiated) {
-            FootballFinder.matches(broadcasts, channels: channels)
+            FootballFinder.matches(broadcasts, fixtures: fixtures, channels: channels)
         }.value
     }
 
@@ -103,6 +107,29 @@ final class FootballSchedule {
                                          title: $0.title, summary: $0.summary, categories: [channel.name])
             }
         }
+    }
+
+    // MARK: Fixture lists
+
+    /// One page after another, to go easy on a site that somebody runs for free.
+    private nonisolated static func downloadFixtures() async -> [Fixture] {
+        await Task.detached(priority: .userInitiated) {
+            let from = Date().addingTimeInterval(-3 * 3600), to = Date().addingTimeInterval(window)
+            var found: [Fixture] = []
+            for url in LiveOnSat.pages {
+                if let html = await page(url) { found += LiveOnSat.parse(html, from: from, to: to) }
+            }
+            if let html = await page(PremierLeaguePage.url) {
+                found += PremierLeaguePage.parse(html).filter { $0.kickOff > from && $0.kickOff < to }
+            }
+            return found
+        }.value
+    }
+
+    private nonisolated static func page(_ url: URL) async -> String? {
+        guard let (data, response) = try? await URLSession.shared.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return String(decoding: data, as: UTF8.self)
     }
 
     // MARK: The complete guide

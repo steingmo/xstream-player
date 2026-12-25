@@ -32,7 +32,7 @@ struct FootballView: View {
                         if let problem = schedule.problem {
                             Text("Refresh failed: \(problem)")
                         } else if let date = schedule.fetchedAt {
-                            Text("From your provider's TV guide, read \(date.formatted(date: .abbreviated, time: .shortened)).")
+                            Text("From liveonsat.com, steingmo.github.io/pl and your provider's TV guide, read \(date.formatted(date: .abbreviated, time: .shortened)).")
                         }
                     }
                 }
@@ -82,15 +82,12 @@ struct FootballView: View {
     @ViewBuilder
     private var emptyState: some View {
         if schedule.isLoading || library.isLoading {
-            ProgressView("Looking for matches in the TV guide…")
-        } else if library.currentServer == nil {
-            ContentUnavailableView("No TV Guide", systemImage: "soccerball",
-                                   description: Text("Matches come from the TV guide, which only Xtream servers have."))
+            ProgressView("Looking for matches…")
         } else {
             ContentUnavailableView {
                 Label("No Matches Found", systemImage: "soccerball")
             } description: {
-                Text(schedule.problem ?? "Your provider's TV guide shows no football in the next two days.")
+                Text(schedule.problem ?? "No match in the next two days is on a channel you have.")
             } actions: {
                 Button("Look Again") { refreshCount += 1 }
             }

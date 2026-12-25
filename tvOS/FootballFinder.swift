@@ -124,6 +124,15 @@ enum FootballFinder {
         foldedCompetitions.first { words.contains($0.folded) }?.name
     }
 
+    static func isOtherSport(_ text: String) -> Bool { Words(text).contains(anyOf: otherSports) }
+
+    /// "English Premier League - Week 18" is "Premier League" everywhere else on the page.
+    static func competitionName(_ text: String) -> String {
+        let name = text.components(separatedBy: " - ").first ?? text
+        let other = ["scottish", "welsh", "irish", "russian", "egyptian", "women"].contains { fold(name).contains($0) }
+        return other ? name : competition(in: Words(name)) ?? name
+    }
+
     // MARK: Teams
 
     /// A quick look for " v", " x " or a dash, since nearly every text in a guide has none.
@@ -200,70 +209,102 @@ enum FootballFinder {
         return name
     }
 
-    /// The same for "FC København – AGF" and "Kobenhavn - AGF", so channels can be put together.
-    static func matchKey(_ name: String) -> String {
-        let filler: Set<Substring> = ["fc", "afc", "cf", "if", "bk", "sc", "ac", "fk", "ff", "sk"]
-        return name.components(separatedBy: " – ").map { side in
-            fold(side).split { !$0.isLetter && !$0.isNumber }.filter { !filler.contains($0) }.joined()
-        }.sorted().joined(separator: "|")
-    }
-
     // MARK: Matches
 
-    /// Puts the broadcasts together with the channels, best picture first, soonest match first.
-    static func matches(_ broadcasts: [Broadcast], channels: [Channel]) -> [Match] {
+    private struct Draft {
+        let name: String
+        let home: Set<String>
+        let away: Set<String>
+        var detail: String
+        var start: Date?
+        var stop: Date?
+        var channels: [Channel]
+        var isFixture = false
+
+        init(name: String, detail: String, start: Date?, stop: Date?, channels: [Channel]) {
+            let sides = name.components(separatedBy: " – ").map(TeamNames.words)
+            self.name = name
+            home = sides[0]
+            away = sides.count > 1 ? sides[1] : []
+            self.detail = detail
+            self.start = start
+            self.stop = stop
+            self.channels = channels
+        }
+
+        func isSameMatch(as other: Draft) -> Bool {
+            if away.isEmpty || other.away.isEmpty { return name == other.name }
+            return TeamNames.isSame(home, other.home) && TeamNames.isSame(away, other.away)
+        }
+    }
+
+    /// Puts fixtures and guide together with the channels, soonest match first.
+    static func matches(_ broadcasts: [Broadcast], fixtures: [Fixture] = [], channels: [Channel]) -> [Match] {
         var byKey: [String: [Channel]] = [:]
         let wanted = Set(broadcasts.map(\.channelKey))
-        var named: [(key: String, name: String, channel: Channel)] = []
-        for channel in channels where channel.streamID != nil {
+        var named: [Draft] = []
+        for channel in channels where !channel.id.hasPrefix("vod-") {
             for key in [channel.epgID, Broadcast.key(for: channel)].compactMap({ $0 }) where wanted.contains(key) {
                 byKey[key, default: []].append(channel)
             }
-            if let name = matchName(channel) { named.append((matchKey(name), name, channel)) }
+            if let name = matchName(channel) {
+                named.append(Draft(name: name, detail: "", start: nil, stop: nil, channels: [channel]))
+            }
         }
 
-        struct Draft {
-            var broadcast: Broadcast
-            var start: Date
-            var stop: Date
-            var channels: [Channel]
+        // Fixtures first: they have the real kick-off, where the guide has the start of the coverage.
+        var drafts: [Draft] = []
+        let matcher = fixtures.isEmpty ? nil : ChannelMatcher(channels)
+        for fixture in fixtures {
+            var draft = Draft(name: "\(fixture.home) – \(fixture.away)", detail: fixture.competition,
+                              start: fixture.kickOff, stop: fixture.kickOff.addingTimeInterval(matchLength),
+                              channels: fixture.channels.flatMap { matcher?.channels(named: $0) ?? [] })
+            draft.isFixture = true
+            if let i = drafts.firstIndex(where: {
+                abs($0.start!.timeIntervalSince(fixture.kickOff)) <= 45 * 60 && $0.isSameMatch(as: draft)
+            }) {
+                // The first list is the exact one; a later one only fills a gap.
+                if drafts[i].channels.isEmpty { drafts[i].channels = draft.channels }
+            } else {
+                drafts.append(draft)
+            }
         }
-        var drafts: [String: [Draft]] = [:]
         for broadcast in broadcasts.sorted(by: { $0.start < $1.start }) {
             guard let found = byKey[broadcast.channelKey] else { continue }
-            let key = matchKey(broadcast.name)
+            let draft = Draft(name: broadcast.name, detail: broadcast.detail, start: broadcast.start,
+                              stop: broadcast.stop, channels: found)
             // Channels start their coverage of the same match at different times.
-            if let i = drafts[key]?.lastIndex(where: { broadcast.start.timeIntervalSince($0.start) <= 75 * 60 }) {
-                drafts[key]![i].stop = max(drafts[key]![i].stop, broadcast.stop)
-                drafts[key]![i].channels += found
-                if drafts[key]![i].broadcast.detail.isEmpty { drafts[key]![i].broadcast = broadcast }
-            } else {
-                drafts[key, default: []].append(Draft(broadcast: broadcast, start: broadcast.start,
-                                                      stop: broadcast.stop, channels: found))
+            if let i = drafts.lastIndex(where: { other in
+                guard let start = other.start, let stop = other.stop else { return false }
+                let isNear = other.isFixture
+                    ? start >= broadcast.start.addingTimeInterval(-30 * 60) && start < broadcast.stop
+                    : broadcast.start.timeIntervalSince(start) <= 75 * 60 && broadcast.start < stop
+                return isNear && other.isSameMatch(as: draft)
+            }) {
+                drafts[i].channels += found
+                if !drafts[i].isFixture { drafts[i].stop = max(drafts[i].stop!, broadcast.stop) }
+                if drafts[i].detail.isEmpty { drafts[i].detail = broadcast.detail }
+            } else if !draft.away.isEmpty || fixtures.isEmpty {
+                // With fixtures at hand, "Live Premier League" without teams only repeats one of them.
+                drafts.append(draft)
             }
         }
-        var unscheduled: [String: (name: String, channels: [Channel])] = [:]
-        for entry in named {
-            if drafts[entry.key] != nil {
-                drafts[entry.key]![0].channels.append(entry.channel)
+        for draft in named {
+            if let i = drafts.firstIndex(where: { $0.isSameMatch(as: draft) }) {
+                drafts[i].channels += draft.channels
             } else {
-                unscheduled[entry.key, default: (entry.name, [])].channels.append(entry.channel)
+                drafts.append(draft)
             }
         }
 
-        let scheduled = drafts.flatMap { key, list in
-            list.map { draft in
-                Match(id: "\(key)@\(Int(draft.start.timeIntervalSince1970))", name: draft.broadcast.name,
-                      detail: draft.broadcast.detail, start: draft.start, stop: draft.stop,
-                      channels: ordered(draft.channels))
-            }
+        return drafts.filter { !$0.channels.isEmpty }.map { draft in
+            Match(id: "\(draft.name)@\(draft.start.map { Int($0.timeIntervalSince1970) } ?? 0)", name: draft.name,
+                  detail: draft.detail, start: draft.start, stop: draft.stop, channels: ordered(draft.channels))
         }
-        .sorted { ($0.start!, $0.name) < ($1.start!, $1.name) }
-        return scheduled + unscheduled.map { key, value in
-            Match(id: key, name: value.name, detail: "", start: nil, stop: nil, channels: ordered(value.channels))
-        }
-        .sorted { $0.name < $1.name }
+        .sorted { ($0.start ?? .distantFuture, $0.name) < ($1.start ?? .distantFuture, $1.name) }
     }
+
+    private static let matchLength: TimeInterval = 120 * 60
 
     /// Some portals have channels that exist for one match and are named after it.
     private static func matchName(_ channel: Channel) -> String? {
@@ -277,10 +318,15 @@ enum FootballFinder {
     }
 
     private static func ordered(_ channels: [Channel]) -> [Channel] {
+        // A match can be on in thirty countries. These are the ones a Faroese viewer looks for.
+        let near = ["FO", "UK", "DK", "NO", "SE", "IS"]
         var seen = Set<Channel.ID>()
         return channels.filter { seen.insert($0.id).inserted }
-            .map { (channel: $0, rank: $0.quality?.rank ?? 1) }
-            .sorted { ($1.rank, $0.channel.name) < ($0.rank, $1.channel.name) }
+            .map { channel in
+                (channel: channel, quality: -(channel.quality?.rank ?? 1),
+                 country: ChannelMatcher.country(of: channel).flatMap(near.firstIndex) ?? near.count)
+            }
+            .sorted { ($0.country, $0.quality, $0.channel.name) < ($1.country, $1.quality, $1.channel.name) }
             .map(\.channel)
     }
 

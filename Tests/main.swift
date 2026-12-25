@@ -400,10 +400,59 @@ func on(_ channel: String, _ name: String, after minutes: Double, detail: String
 let matches = FootballFinder.matches([on("tv3", "FC Arsenal – Brighton", after: 30, detail: "Premier League"),
                                       on("sky", "Arsenal – Brighton", after: 0), on("gone", "Leeds – Everton", after: 0),
                                       on("sky", "HB – KÍ", after: -60)], channels: sports)
-assert(matches.map(\.name) == ["HB – KÍ", "FC Arsenal – Brighton", "Leeds – Everton"], "\(matches.map(\.name))")
-assert(matches[1].channels.map(\.id) == ["live-2", "live-3", "live-4", "live-1"] || matches[1].channels.first?.id == "live-2")
+assert(matches.map(\.name) == ["HB – KÍ", "Arsenal – Brighton", "Leeds – Everton"], "\(matches.map(\.name))")
+assert(matches[1].channels.first?.id == "live-2")                    // best picture first
 assert(Set(matches[1].channels.map(\.id)) == ["live-1", "live-2", "live-3", "live-4"] && matches[1].start == kickOff)
 assert(matches[1].detail == "Premier League" && matches[1].isOn(at: kickOff) && matches[2].start == nil)
+
+// Apple TV: fixtures from steingmo.github.io/pl, and the channels they name.
+let seasonPage = #"""
+const TEAMS = [ {n:"Man Utd", c:"MUN", bg:"#D"}, {n:"Nott'm Forest",  c:"NFO", bg:"#1"}, {n:"Leeds", c:"LEE", bg:"#2"} ];
+const FIXTURES = [["2026-12-26T15:00Z",18,0,1],["2026-12-29T20:00Z",19,2,0],["2027-05-08T14:00Z",36,1,2],["bad",1,0,9]];
+const OVERRIDES = {"MUN-NFO":"SKY","LEE-MUN":null};
+"""#
+let season = PremierLeaguePage.parse(seasonPage)
+assert(season.count == 3 && season[0].kickOff == kickOff && season[0].home == "Man Utd" && season[0].away == "Nott'm Forest")
+assert(season[0].channels.first == "Sky Sports Main Event" && season[1].channels.isEmpty)
+assert(season[2].channels.isEmpty)                                   // Saturday 15:00 British summer time
+assert(PremierLeaguePage.parse("<html>moved</html>").isEmpty)
+
+let listed = ChannelMatcher([live("1", "UK: SKY SPORTS MAIN EVENT FHD"), live("2", "UK| Sky Sport Main Event ᴴᴰ"),
+                             live("3", "Sky Sports Mix"), live("4", "TV 2 Sport - 1"), live("5", "DK: TV2 Sport 1")])
+assert(listed.channels(named: "Sky Sports Main Event HD").map(\.id) == ["live-1", "live-2"])
+assert(listed.channels(named: "TV2 Sport 1").map(\.id) == ["live-4", "live-5"] && listed.channels(named: "HD").isEmpty)
+
+assert(listed.channels(named: "TV2 Sport 1 Norge HD").map(\.id) == ["live-4"])   // the other one is Danish
+let common = ChannelMatcher([live("1", "DE: Sky Sport 1 HD"), live("2", "Sky Sport 1"), live("3", "TV3 Sport", group: "Denmark")])
+assert(common.channels(named: "Sky Sport 1 Deutsch HD").map(\.id) == ["live-1"])
+assert(common.channels(named: "TV3 Sport Dansk HD [$] 📺").map(\.id) == ["live-3"])
+
+let liveOnSatPage = #"""
+<h2 class = time_head>Saturday</h2><span class = comp_head>English Premier League - Week 18</span><div class = blockfix >
+<div class = fLeft style="width:270px;color:#800000">Brighton &amp; Hove v Leeds United</div><div class=notes></div>
+<div class="fLeft_time_live dynamic-time" data-timestamp="1798297200">ST: 07:00</div>
+<a class = chan_live_free onmouseover="return overlib('x');" onmouseout="return nd();">Sky Sports Main Event HD </a>
+<a class = chan_live_iptvcable onmouseout="return nd();">Prime Video Dansk [$]</a>
+<span class = comp_head>Russian Premier League - Week 3</span><div class = blockfix >
+<div class = fLeft style="x">Zenit v Spartak</div><div class=notes>POSTPONED</div><div data-timestamp="1798297200"></div>
+<span class = comp_head>Israeli State Cup - Round of 32</span><div class = blockfix >
+<div class = fLeft style="x">Hapoel v Maccabi</div><div class=notes></div><div data-timestamp="1798297200"></div>
+"""#
+let satellite = LiveOnSat.parse(liveOnSatPage, from: kickOff.addingTimeInterval(-60), to: kickOff.addingTimeInterval(60))
+assert(satellite == [Fixture(home: "Brighton & Hove", away: "Leeds United", competition: "Premier League", kickOff: kickOff,
+                             channels: ["Sky Sports Main Event HD", "Prime Video Dansk [$]"]),
+                     Fixture(home: "Hapoel", away: "Maccabi", competition: "Israeli State Cup", kickOff: kickOff, channels: [])], "\(satellite)")
+assert(LiveOnSat.parse(liveOnSatPage, from: kickOff.addingTimeInterval(60), to: .distantFuture).isEmpty)
+
+func sameTeam(_ a: String, _ b: String) -> Bool { TeamNames.isSame(TeamNames.words(a), TeamNames.words(b)) }
+assert(sameTeam("Man Utd", "Manchester United") && sameTeam("Nott'm Forest", "Nottingham Forest") && sameTeam("Spurs", "Tottenham Hotspur"))
+assert(sameTeam("Brighton", "Brighton & Hove Albion") && sameTeam("FC København", "Copenhagen") && !sameTeam("Man City", "Man Utd"))
+
+let withFixtures = FootballFinder.matches(
+    [on("sky", "Manchester United – Nottingham Forest", after: -45), on("tv3", "Live Premier League", after: -30)],
+    fixtures: season, channels: [live("1", "UK: Sky Sports 5 HD", epg: "sky"), live("2", "Sky Sports Main Event"), live("3", "TV3", epg: "tv3")])
+assert(withFixtures.count == 1 && withFixtures[0].start == kickOff && withFixtures[0].name == "Man Utd – Nott'm Forest")
+assert(Set(withFixtures[0].channels.map(\.id)) == ["live-1", "live-2"], "\(withFixtures[0].channels)")
 
 // Apple TV: another entry of a channel that froze.
 let sameNames = [live("a", "UK: SKY SPORTS NEWS FHD"), live("b", "UK| Sky Sports News ᴴᴰ", group: "UK| SPORTS HD"),

@@ -13,7 +13,7 @@ enum BackupChannel {
     ]
 
     /// The name without what says only how it is sent.
-    private static func plain(_ name: String) -> [Substring] {
+    static func plain(_ name: String) -> [Substring] {
         Channel.words(name).filter { !qualityWords.contains($0) }
     }
 
