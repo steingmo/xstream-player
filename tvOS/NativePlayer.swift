@@ -259,11 +259,10 @@ final class NativePlayer {
     /// Named as mpv names them, so the details read the same with either engine.
     private static func transfer(_ format: CMFormatDescription) -> String {
         let value = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_TransferFunction)
-        switch value as? String {
-        case kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ as String: return "pq"
-        case kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG as String: return "hlg"
-        default: return "bt.1886"
-        }
+        let name = value as? String
+        if name == kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ as String { return "pq" }
+        if name == kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG as String { return "hlg" }
+        return "bt.1886"
     }
 
     /// The format of the picture on screen, for choosing the TV's display mode.
