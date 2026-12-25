@@ -267,6 +267,7 @@ struct PlayerScreen: View {
     private func sidePanel(_ panel: Panel) -> some View {
         ScrollViewReader { proxy in
             List { options(panel) }
+                .roomForFocus()
                 .onAppear {
                     if panel == .channels, let id = library.watching?.id {
                         proxy.scrollTo(id, anchor: .center)

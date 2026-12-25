@@ -19,6 +19,7 @@ struct SearchView: View {
             List(results) { channel in
                 ChannelButton(channel: channel) { library.watch(channel, from: results) }
             }
+            .roomForFocus()
             .overlay {
                 if results.isEmpty && !trimmed.isEmpty {
                     ContentUnavailableView.search(text: trimmed)

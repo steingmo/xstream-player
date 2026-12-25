@@ -108,6 +108,7 @@ struct SourceEditor: View {
 
     private func address(_ title: String, _ text: Binding<String>) -> some View {
         TextField(title, text: text)
+            .font(.body)   // otherwise a typed address is drawn larger than the other fields
             .keyboardType(.URL)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()

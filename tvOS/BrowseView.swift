@@ -37,6 +37,7 @@ struct BrowseView: View {
                 }
             }
         }
+        .roomForFocus()
     }
 
     @ViewBuilder
@@ -49,6 +50,7 @@ struct BrowseView: View {
                 ChannelButton(channel: channel) { library.watch(channel, from: channels) }
                     .focused($focused, equals: channel.id)
             }
+            .roomForFocus()
             .id(library.group)   // a new category starts at the top
             .overlay(alignment: .bottom) {
                 if let error = library.loadError {
@@ -131,7 +133,7 @@ struct ChannelLabel: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 12) {
                     Text(channel.name).lineLimit(1)
-                    if let quality = channel.quality {
+                    if let quality = channel.quality, !channel.nameShows(quality) {
                         Text(quality.rawValue)
                             .font(.caption2).bold()
                             .foregroundStyle(.secondary)
@@ -209,6 +211,22 @@ private struct GuidePanel: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, 20)
+    }
+}
+
+extension View {
+    /// The highlighted row grows past its normal width, and a list cuts it off at its own
+    /// edges. Inset the rows and stop the list from clipping so the highlight stays whole.
+    func roomForFocus() -> some View {
+        contentMargins(.horizontal, 30, for: .scrollContent)
+            .scrollClipDisabled()
+    }
+}
+
+extension Channel {
+    /// True when the name already spells out the badge, as in "BBC One HD".
+    func nameShows(_ quality: ChannelQuality) -> Bool {
+        name.uppercased().split { !$0.isLetter && !$0.isNumber }.contains { $0 == quality.rawValue }
     }
 }
 
