@@ -71,10 +71,11 @@ final class MPVMetalView: UIView {
     func detachRenderContext() {}
 }
 
-/// Hosts the controller's one long-lived video view, so opening and closing the player never
-/// rebuilds the video engine.
+/// Hosts the video view of the engine in use. The views belong to the controller, so opening
+/// and closing the player never rebuilds the video engine.
 struct VideoSurface: UIViewRepresentable {
     let controller: PlayerController
+    let engine: PlayerEngine   // a change of engine is what calls for an update
 
     final class Container: UIView {
         override func layoutSubviews() {
@@ -86,12 +87,15 @@ struct VideoSurface: UIViewRepresentable {
     func makeUIView(context: Context) -> Container {
         let container = Container()
         container.backgroundColor = .black
-        container.addSubview(controller.ensureVideoView())
+        container.addSubview(controller.videoSurface)
         return container
     }
 
     func updateUIView(_ container: Container, context: Context) {
-        let video = controller.ensureVideoView()
-        if video.superview !== container { container.addSubview(video) }
+        let video = controller.videoSurface
+        guard container.subviews != [video] else { return }
+        container.subviews.forEach { $0.removeFromSuperview() }
+        container.addSubview(video)
+        container.setNeedsLayout()
     }
 }

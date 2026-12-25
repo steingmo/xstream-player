@@ -2,6 +2,7 @@ import Foundation
 import Libmpv
 import Observation
 #if os(tvOS)
+import AVFoundation
 import UIKit
 #endif
 
@@ -168,6 +169,8 @@ struct StreamFormat: Equatable {
 @MainActor
 @Observable
 final class PlayerController {
+    static let userAgent = "VLC/3.0.21 LibVLC/3.0.21"
+
     private static let volumeKey = "playerVolume"
     private static let mutedKey = "playerMuted"
     private static let bufferProfileKey = "playerBufferProfile"
@@ -303,6 +306,36 @@ final class PlayerController {
     @ObservationIgnored private var reconnectTask: Task<Void, Never>?
     @ObservationIgnored private var osdTask: Task<Void, Never>?
 
+    #if os(tvOS)
+    private static let audioDelayKey = "playerAudioDelay"
+
+    /// What is showing the current channel.
+    private(set) var engine: PlayerEngine = .mpv
+    /// How far the sound is from the picture, as mpv measures it. Zero when all is well.
+    private(set) var syncOffset: Double = 0
+
+    var engineChoice = EngineChoice(rawValue: UserDefaults.standard.string(forKey: EngineChoice.key) ?? "") ?? .auto {
+        didSet { UserDefaults.standard.set(engineChoice.rawValue, forKey: EngineChoice.key) }
+    }
+
+    /// Seconds to hold the sound back, or with a minus sign to send it early. mpv only.
+    var audioDelay = UserDefaults.standard.double(forKey: audioDelayKey) {
+        didSet {
+            UserDefaults.standard.set(audioDelay, forKey: Self.audioDelayKey)
+            setDouble("audio-delay", audioDelay)
+        }
+    }
+
+    @ObservationIgnored private lazy var native = makeNativePlayer()
+    @ObservationIgnored private let display = DisplayMatcher()
+    /// Channels Apple's player couldn't play, so Automatic goes straight to mpv next time.
+    @ObservationIgnored private var needsMPV: Set<Channel.ID> = []
+    @ObservationIgnored private var isPausedForDisplay = false
+    @ObservationIgnored private var lastSyncUpdate: TimeInterval = 0
+    /// While Apple's player is showing, mpv's own reports must not overwrite its state.
+    @ObservationIgnored private nonisolated(unsafe) var ignoresMPV = false
+    #endif
+
     init() {
         #if os(tvOS)
         // The remote drives the TV's own volume, so the player always outputs at full level.
@@ -327,6 +360,10 @@ final class PlayerController {
            let saved = AspectMode(rawValue: raw) {
             self.aspectMode = saved
         }
+        #if os(tvOS)
+        display.onSwitching = { [weak self] in self?.displayIsSwitching($0) }
+        observeAudioRoute()
+        #endif
     }
 
     /// Re-reads user preferences changed in the Settings window and applies them live to libmpv.
@@ -355,6 +392,9 @@ final class PlayerController {
         setString("slang", subLang)
         setString("alang", audioLang)
         setString("sid", autoSubs ? "auto" : "no")
+        #if os(tvOS)
+        native.applyLanguages()
+        #endif
     }
 
     func ensureVideoView() -> MPVVideoView {
@@ -407,13 +447,27 @@ final class PlayerController {
         resetAdaptiveBuffer(for: channel)
         updateSleepAssertion()
 
+        #if os(tvOS)
+        chooseEngine(for: channel)
+        #endif
+        if mpv != nil && bufferProfile == .auto {
+            applyBufferProfile()
+        }
+        open(channel.url)
+    }
+
+    /// Hands the address to the engine in use.
+    private func open(_ url: URL) {
+        #if os(tvOS)
+        if engine == .apple {
+            native.play(url, buffer: effectiveBufferProfile)
+            return
+        }
+        #endif
         if mpv != nil {
-            if bufferProfile == .auto {
-                applyBufferProfile()
-            }
-            sendLoadFile(channel.url)
+            sendLoadFile(url)
         } else {
-            pendingURL = channel.url
+            pendingURL = url
         }
     }
 
@@ -440,7 +494,7 @@ final class PlayerController {
 
     func togglePlayPause() {
         guard isActive else { return }
-        setFlag("pause", !isPaused)
+        setPaused(!isPaused)
     }
 
     func pause() {
@@ -448,7 +502,21 @@ final class PlayerController {
         reconnectTask?.cancel()
         reconnectTask = nil
         reconnectAttempt = 0
-        setFlag("pause", true)
+        setPaused(true)
+    }
+
+    private func setPaused(_ paused: Bool) {
+        #if os(tvOS)
+        isPausedForDisplay = false   // the viewer's own choice counts from here
+        if engine == .apple {
+            native.setPaused(paused)
+            isPaused = paused
+            updateSleepAssertion()
+            return
+        }
+        isPaused = paused   // mpv says nothing if it was already stopped for the TV's sake
+        #endif
+        setFlag("pause", paused)
     }
 
     func stop() {
@@ -483,6 +551,11 @@ final class PlayerController {
         lastErrorLog = nil
         resetAdaptiveBuffer(for: nil)
         updateSleepAssertion()
+        #if os(tvOS)
+        isPausedForDisplay = false
+        native.stop()
+        display.reset()
+        #endif
         command("stop")
     }
 
@@ -490,11 +563,17 @@ final class PlayerController {
         guard isSeekable else { return }
         let clamped = min(max(seconds, 0), max(duration, 0))
         position = clamped
+        #if os(tvOS)
+        if engine == .apple { return native.seek(to: clamped) }
+        #endif
         command("seek", args: [String(clamped), "absolute"])
     }
 
     func seek(by delta: Double) {
         guard isSeekable else { return }
+        #if os(tvOS)
+        if engine == .apple { return seek(to: position + delta) }
+        #endif
         command("seek", args: [String(delta), "relative"])
     }
 
@@ -504,14 +583,22 @@ final class PlayerController {
     }
 
     func selectAudio(id: Int) {
+        #if os(tvOS)
+        if engine == .apple { native.select(id, .audible) } else { setString("aid", String(id)) }
+        #else
         setString("aid", String(id))
+        #endif
         if let t = audioTracks.first(where: { $0.id == id }) {
             flashOSD("Audio: \(t.title)")
         }
     }
 
     func selectSubtitle(id: Int?) {
+        #if os(tvOS)
+        if engine == .apple { native.select(id, .legible) } else { setString("sid", id.map(String.init) ?? "no") }
+        #else
         setString("sid", id.map(String.init) ?? "no")
+        #endif
         if let id, let t = subtitleTracks.first(where: { $0.id == id }) {
             flashOSD("Subtitles: \(t.title)")
         } else {
@@ -530,6 +617,9 @@ final class PlayerController {
     }
 
     private func applyAspectMode() {
+        #if os(tvOS)
+        native.view.aspect = aspectMode
+        #endif
         switch aspectMode {
         case .auto:
             setString("video-aspect-override", "-1")
@@ -600,6 +690,9 @@ final class PlayerController {
         setString("cache-pause-initial", active.cachePauseInitial)
         setString("cache-pause-wait", active.cachePauseWait)
         setString("network-timeout", active.networkTimeout)
+        #if os(tvOS)
+        if engine == .apple { native.setBuffer(active) }
+        #endif
     }
 
     func shutdown() {
@@ -647,6 +740,11 @@ final class PlayerController {
     }
 
     private func scheduleLiveReconnect(fallbackError: String) {
+        #if os(tvOS)
+        if engine == .mpv && !hasStartedPlayback, let activeChannel {
+            needsMPV.remove(activeChannel.id)   // mpv can't open it either, so the fault was elsewhere
+        }
+        #endif
         guard let channel = activeChannel,
               channel.streamID != nil,
               !isPaused,
@@ -674,7 +772,7 @@ final class PlayerController {
         reconnectTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard let self, !Task.isCancelled, self.activeChannel?.id == channel.id else { return }
-            self.sendLoadFile(channel.url)
+            self.open(channel.url)
         }
     }
 
@@ -710,7 +808,12 @@ final class PlayerController {
         // use-after-free on macOS HALC_ProxyNotification Call Listener Queue when audio
         // devices change (AirPods, Bluetooth, external monitors) or tear down.
         #if os(tvOS)
-        mpv_set_option_string(handle, "ao", "avfoundation,audiounit")
+        // The other way round from the Mac: mpv's avfoundation output drifts out of sync on
+        // tvOS, badly so over AirPlay (LePips/MPVUI#14), and restarts itself out of sync when
+        // the sound output changes. audiounit asks the system for the real delay.
+        mpv_set_option_string(handle, "ao", "audiounit,avfoundation")
+        mpv_set_option_string(handle, "audio-exclusive", "yes")   // don't mix with other apps
+        mpv_set_option_string(handle, "audio-delay", String(audioDelay))
         #else
         mpv_set_option_string(handle, "ao", "avfoundation")
         #endif
@@ -724,7 +827,7 @@ final class PlayerController {
         mpv_set_option_string(handle, "cache-pause-wait", initialBuffer.cachePauseWait)
         mpv_set_option_string(handle, "network-timeout", initialBuffer.networkTimeout)
         mpv_set_option_string(handle, "tls-verify", "no")
-        mpv_set_option_string(handle, "user-agent", "VLC/3.0.21 LibVLC/3.0.21")
+        mpv_set_option_string(handle, "user-agent", Self.userAgent)
         let autoSubs = PlaybackPrefs.autoSubtitles
         let subLang = PlaybackPrefs.subtitleLang
         let audioLang = PlaybackPrefs.audioLang
@@ -774,6 +877,9 @@ final class PlayerController {
         mpv_observe_property(handle, 0, "hwdec-current", MPV_FORMAT_STRING)
         mpv_observe_property(handle, 0, "video-params/gamma", MPV_FORMAT_STRING)
         mpv_observe_property(handle, 0, "audio-params/samplerate", MPV_FORMAT_INT64)
+        #if os(tvOS)
+        mpv_observe_property(handle, 0, "avsync", MPV_FORMAT_DOUBLE)
+        #endif
         mpv_observe_property(handle, 0, "track-list/count", MPV_FORMAT_INT64)
         mpv_observe_property(handle, 0, "aid", MPV_FORMAT_STRING)
         mpv_observe_property(handle, 0, "sid", MPV_FORMAT_STRING)
@@ -839,6 +945,9 @@ final class PlayerController {
                 guard let event = mpv_wait_event(handle, 0) else { break }
                 let id = event.pointee.event_id
                 if id == MPV_EVENT_NONE { break }
+                #if os(tvOS)
+                if self.ignoresMPV && id != MPV_EVENT_SHUTDOWN { continue }
+                #endif
 
                 switch id {
                 case MPV_EVENT_START_FILE:
@@ -863,10 +972,15 @@ final class PlayerController {
                     // channel's sound has the same layout, and play() has just cleared them.
                     let channels = Self.getInt(handle, "audio-params/channel-count")
                     let sampleRate = Self.getInt(handle, "audio-params/samplerate")
+                    let fps = Self.getString(handle, "container-fps").flatMap(Double.init)
                     Task { @MainActor [weak self] in
                         guard let self, self.isActive else { return }
                         if let channels { self.audioChannels = channels }
                         if let sampleRate { self.format.sampleRate = sampleRate }
+                        if let fps, fps > 0 {
+                            self.videoFPS = fps
+                            self.matchDisplay()
+                        }
                         self.isLoading = false
                         self.isBuffering = false
                         self.hasStartedPlayback = true
@@ -939,6 +1053,9 @@ final class PlayerController {
             let val = ptr.assumingMemoryBound(to: CInt.self).pointee != 0
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                #if os(tvOS)
+                if self.isPausedForDisplay { return }   // not the viewer's doing
+                #endif
                 self.isPaused = val
                 self.updateSleepAssertion()
             }
@@ -989,7 +1106,10 @@ final class PlayerController {
         case "video-params/w":
             guard prop.format == MPV_FORMAT_INT64, let ptr = prop.data else { return }
             let w = ptr.assumingMemoryBound(to: Int64.self).pointee
-            Task { @MainActor [weak self] in self?.videoWidth = w }
+            Task { @MainActor [weak self] in
+                self?.videoWidth = w
+                self?.matchDisplay()
+            }
 
         case "video-params/h":
             guard prop.format == MPV_FORMAT_INT64, let ptr = prop.data else { return }
@@ -999,6 +1119,7 @@ final class PlayerController {
                 self.videoHeight = h
                 self.videoHeightValue = h
                 self.updateVideoInfo()
+                self.matchDisplay()
                 self.evaluateAutoBufferForStreamMetrics()
             }
 
@@ -1006,8 +1127,23 @@ final class PlayerController {
             guard prop.format == MPV_FORMAT_DOUBLE, let ptr = prop.data else { return }
             let fps = ptr.assumingMemoryBound(to: Double.self).pointee
             if fps.isFinite && fps > 0 {
-                Task { @MainActor [weak self] in self?.videoFPS = fps }
+                Task { @MainActor [weak self] in
+                    self?.videoFPS = fps
+                    self?.matchDisplay()
+                }
             }
+
+        #if os(tvOS)
+        case "avsync":
+            guard prop.format == MPV_FORMAT_DOUBLE, let ptr = prop.data else { return }
+            let offset = ptr.assumingMemoryBound(to: Double.self).pointee
+            let now = Date.timeIntervalSinceReferenceDate
+            Task { @MainActor [weak self] in
+                guard let self, offset.isFinite, now - self.lastSyncUpdate >= 0.5 else { return }
+                self.lastSyncUpdate = now
+                self.syncOffset = offset
+            }
+        #endif
 
         case "frame-drop-count":
             guard prop.format == MPV_FORMAT_INT64, let ptr = prop.data else { return }
@@ -1122,6 +1258,19 @@ final class PlayerController {
         }
     }
 
+    private func matchDisplay() {
+        #if os(tvOS)
+        guard isActive else { return }
+        if engine == .apple {
+            let isHDR = format.transfer == "pq" || format.transfer == "hlg"
+            display.match(fps: videoFPS, width: videoWidth, height: videoHeightValue,
+                          format: native.videoFormat, isHDR: isHDR)
+        } else {
+            display.match(fps: videoFPS, width: videoWidth, height: videoHeightValue)
+        }
+        #endif
+    }
+
     private func updateVideoInfo() {
         var parts: [String] = []
         if videoHeight > 0 { parts.append("\(videoHeight)p") }
@@ -1181,4 +1330,146 @@ final class PlayerController {
         }
         return (audio, subs)
     }
+
+    #if os(tvOS)
+    // MARK: - Apple's player
+
+    /// The surface of the engine in use.
+    var videoSurface: UIView { engine == .apple ? native.view : ensureVideoView() }
+
+    private func chooseEngine(for channel: Channel) {
+        let chosen: PlayerEngine
+        switch engineChoice {
+        case .apple: chosen = .apple
+        case .mpv: chosen = .mpv
+        case .auto: chosen = NativePlayer.supports(channel.url) && !needsMPV.contains(channel.id) ? .apple : .mpv
+        }
+        use(chosen)
+    }
+
+    private func use(_ chosen: PlayerEngine) {
+        syncOffset = 0
+        isPausedForDisplay = false
+        if chosen == .apple {
+            ignoresMPV = true
+            pendingURL = nil
+            command("stop")
+        } else {
+            native.stop()
+            ignoresMPV = false
+        }
+        engine = chosen
+    }
+
+    private func makeNativePlayer() -> NativePlayer {
+        let native = NativePlayer()
+        native.view.aspect = aspectMode
+        native.onStatus = { [weak self] in self?.show($0) }
+        native.onTracks = { [weak self] audio, subtitles in
+            self?.audioTracks = audio
+            self?.subtitleTracks = subtitles
+        }
+        native.onEnd = { [weak self] in self?.nativeEnded($0) }
+        return native
+    }
+
+    /// Assigns only what changed, because every assignment redraws the views that read it.
+    private func show(_ status: NativePlayer.Status) {
+        guard isActive, engine == .apple else { return }
+        func set<T: Equatable>(_ path: ReferenceWritableKeyPath<PlayerController, T>, _ value: T) {
+            if self[keyPath: path] != value { self[keyPath: path] = value }
+        }
+        if status.isPlaying {
+            set(\.isLoading, false)
+            set(\.reconnectAttempt, 0)
+            hasStartedPlayback = true
+        }
+        let isBuffering = status.isBuffering && !isLoading
+        if isBuffering && !self.isBuffering { recordAutoBufferStall() }
+        set(\.isBuffering, isBuffering)
+        set(\.position, status.position)
+        set(\.duration, status.duration)
+        set(\.isSeekable, status.isSeekable)
+        set(\.videoWidth, status.width)
+        set(\.videoHeightValue, status.height)
+        set(\.videoFPS, status.fps)
+        set(\.videoCodec, status.videoCodec)
+        set(\.audioCodec, status.audioCodec)
+        set(\.audioChannels, status.audioChannels)
+        set(\.videoBitrate, status.bitrate)
+        set(\.downloadSpeedBytesPerSec, status.downloadBitrate / 8)
+        set(\.bufferSeconds, status.bufferSeconds)
+        set(\.droppedFrames, status.droppedFrames)
+        set(\.format, StreamFormat(container: activeChannel?.url.pathExtension.lowercased().hasPrefix("m3u") == true ? "hls" : "mov",
+                                   decoder: "videotoolbox", transfer: status.transfer, sampleRate: status.sampleRate))
+        videoHeight = status.height
+        updateVideoInfo()
+        matchDisplay()
+        updateSleepAssertion()
+    }
+
+    private func nativeEnded(_ end: NativePlayer.End) {
+        guard let channel = activeChannel, engine == .apple else { return }
+        switch end {
+        case .finished where channel.streamID == nil:
+            isLoading = false
+            isBuffering = false
+            isPaused = true
+            updateSleepAssertion()
+        case .finished:
+            scheduleLiveReconnect(fallbackError: "Live stream ended unexpectedly.")
+        case .failed(_, canPlay: false) where engineChoice == .auto:
+            needsMPV.insert(channel.id)
+            use(.mpv)
+            isLoading = true
+            isBuffering = false
+            open(channel.url)
+        case .failed(let message, let canPlay):
+            native.stop()
+            // Trying again can't help a stream this player doesn't understand.
+            if !canPlay { reconnectAttempt = Self.reconnectDelays.count }
+            scheduleLiveReconnect(fallbackError: message)
+        }
+    }
+
+    // MARK: - TV and sound output
+
+    /// Stopping also makes mpv ask for the sound output's delay again, which the new mode may change.
+    private func displayIsSwitching(_ isSwitching: Bool) {
+        if isSwitching {
+            guard isActive, !isPaused, !isPausedForDisplay else { return }
+            isPausedForDisplay = true
+            holdForDisplay(true)
+            Task {   // in case the TV never reports that it is done
+                try? await Task.sleep(for: .seconds(6))
+                displayIsSwitching(false)
+            }
+        } else if isPausedForDisplay {
+            isPausedForDisplay = false
+            holdForDisplay(false)
+        }
+    }
+
+    private func holdForDisplay(_ hold: Bool) {
+        if engine == .apple { native.setPaused(hold) } else { setFlag("pause", hold) }
+    }
+
+    /// mpv reads the speakers' delay once, when sound starts, so it has to start over when the
+    /// sound moves to other speakers.
+    private func observeAudioRoute() {
+        NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            switch raw.flatMap(AVAudioSession.RouteChangeReason.init(rawValue:)) {
+            case .newDeviceAvailable, .oldDeviceUnavailable, .override:
+                MainActor.assumeIsolated {
+                    guard let self, self.isActive, self.engine == .mpv else { return }
+                    self.command("ao-reload")
+                }
+            default: break
+            }
+        }
+    }
+    #endif
 }

@@ -6,7 +6,7 @@ import SwiftUI
 /// - select: controls · play/pause: pause · back: close the controls, then the player
 struct PlayerScreen: View {
     private enum Panel: Hashable {
-        case channels, audio, subtitles, picture, buffer
+        case channels, audio, subtitles, picture, playback
     }
 
     private enum Focus: Hashable {
@@ -35,7 +35,7 @@ struct PlayerScreen: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            VideoSurface(controller: player).ignoresSafeArea()
+            VideoSurface(controller: player, engine: player.engine).ignoresSafeArea()
             RemoteWatcher(arrows: arrows, onBack: goBack)
 
             surface
@@ -205,10 +205,10 @@ struct PlayerScreen: View {
         let selected: String
         switch target {
         case .channels: selected = ""
-        case .audio: selected = player.audioTracks.first(where: \.selected).map { "\($0.id)" } ?? ""
+        case .audio: selected = player.audioTracks.first(where: \.selected).map { "\($0.id)" } ?? (player.engine == .mpv ? "earlier" : "engine")
         case .subtitles: selected = player.subtitleTracks.first(where: \.selected).map { "\($0.id)" } ?? "off"
         case .picture: selected = "aspect-\(player.aspectMode.rawValue)"
-        case .buffer: selected = player.bufferProfile.rawValue
+        case .playback: selected = "engine-\(player.engineChoice.rawValue)"
         }
         if target != .channels { moveFocus(to: .option(selected)) }   // the channel list focuses itself
     }
@@ -254,14 +254,12 @@ struct PlayerScreen: View {
                     library.toggleFavorite(channel)
                 }
             }
-            if player.audioTracks.count > 1 {
-                control("audio", "Audio", "waveform") { open(.audio) }
-            }
+            control("audio", "Audio", "waveform") { open(.audio) }
             if !player.subtitleTracks.isEmpty {
                 control("subtitles", "Subtitles", "captions.bubble") { open(.subtitles) }
             }
             control("picture", "Picture", "aspectratio") { open(.picture) }
-            control("buffer", "Buffer", "gauge.with.dots.needle.50percent") { open(.buffer) }
+            control("playback", "Playback", "gauge.with.dots.needle.50percent") { open(.playback) }
             control("details", "Details", "info.circle") {
                 hideControls()
                 showDetails = true
@@ -303,11 +301,14 @@ struct PlayerScreen: View {
         switch panel {
         case .channels: EmptyView()
         case .audio:
-            Section("Audio") {
-                ForEach(player.audioTracks) { track in
-                    option("\(track.id)", track.title, selected: track.selected) { player.selectAudio(id: track.id) }
+            if !player.audioTracks.isEmpty {
+                Section("Audio") {
+                    ForEach(player.audioTracks) { track in
+                        option("\(track.id)", track.title, selected: track.selected) { player.selectAudio(id: track.id) }
+                    }
                 }
             }
+            soundTiming
         case .subtitles:
             Section("Subtitles") {
                 option("off", "Off", selected: !player.subtitleTracks.contains(where: \.selected)) {
@@ -335,7 +336,17 @@ struct PlayerScreen: View {
             Section {
                 option("stats", "Keep Stream Numbers on Screen", selected: player.showStats) { player.showStats.toggle() }
             }
-        case .buffer:
+        case .playback:
+            Section("Player Engine") {
+                ForEach(EngineChoice.allCases) { choice in
+                    option("engine-\(choice.rawValue)", choice.label, detail: choice.summary,
+                           selected: player.engineChoice == choice) {
+                        guard player.engineChoice != choice else { return }
+                        player.engineChoice = choice
+                        if let channel = library.watching { library.start(channel) }
+                    }
+                }
+            }
             Section("Buffer") {
                 ForEach(BufferProfile.allCases) { profile in
                     option(profile.rawValue, profile.label, detail: profile.summary,
@@ -345,6 +356,33 @@ struct PlayerScreen: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private var soundTiming: some View {
+        if player.engine == .mpv {
+            Section {
+                option("earlier", "Sound 50 ms Earlier", selected: false) { shiftSound(by: -0.05) }
+                option("later", "Sound 50 ms Later", selected: false) { shiftSound(by: 0.05) }
+                option("reset", "Reset", selected: player.audioDelay == 0) { player.audioDelay = 0 }
+            } header: {
+                Text("Sound Timing: \(Int((player.audioDelay * 1000).rounded())) ms")
+            } footer: {
+                Text("If people speak before you hear them, choose earlier.")
+            }
+        } else {
+            Section("Sound Timing") {
+                option("engine", "Use mpv to Adjust the Timing", detail: "Apple's player keeps the timing itself",
+                       selected: false) {
+                    player.engineChoice = .mpv
+                    if let channel = library.watching { library.start(channel) }
+                }
+            }
+        }
+    }
+
+    private func shiftSound(by seconds: Double) {
+        player.audioDelay = min(max(((player.audioDelay + seconds) * 100).rounded() / 100, -2), 2)
     }
 
     private func option(_ id: String, _ title: String, detail: String? = nil, selected: Bool,

@@ -7,6 +7,7 @@ struct SettingsView: View {
     @State private var replacingBackup = false
     @AppStorage(PlaybackPrefs.autoSubtitlesKey) private var autoSubtitles = true
     @AppStorage(PlaybackPrefs.subtitleLangKey) private var subtitleLang = ""
+    @AppStorage(DisplayMatcher.key) private var matchFrameRate = true
     @AppStorage(PlaybackPrefs.audioLangKey) private var audioLang = ""
 
     var body: some View {
@@ -17,7 +18,11 @@ struct SettingsView: View {
                 backupSection
                 if let account = library.accountInfo { accountSection(account) }
 
-                Section("Playback") {
+                Section {
+                    Picker("Player Engine", selection: $player.engineChoice) {
+                        ForEach(EngineChoice.allCases) { Text($0.label).tag($0) }
+                    }
+                    Toggle("Match Frame Rate", isOn: $matchFrameRate)
                     Picker("Buffer", selection: $player.bufferProfile) {
                         ForEach(BufferProfile.allCases) { Text($0.label).tag($0) }
                     }
@@ -27,6 +32,10 @@ struct SettingsView: View {
                     Picker("Deinterlace", selection: $player.deinterlace) {
                         ForEach(DeinterlaceMode.allCases) { Text($0.label).tag($0) }
                     }
+                } header: {
+                    Text("Playback")
+                } footer: {
+                    Text("Automatic uses Apple's player where it can and mpv for the rest. For smoother movement, also turn on Match Frame Rate in the Apple TV's own Settings, under Video and Audio, Match Content.")
                 }
 
                 Section("Languages") {
