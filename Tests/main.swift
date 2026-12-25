@@ -418,12 +418,12 @@ assert(season[2].channels.isEmpty)                                   // Saturday
 assert(PremierLeaguePage.parse("<html>moved</html>").isEmpty)
 
 let listed = ChannelMatcher([live("1", "UK: SKY SPORTS MAIN EVENT FHD"), live("2", "UK| Sky Sport Main Event ᴴᴰ"),
-                             live("3", "Sky Sports Mix"), live("4", "TV 2 Sport - 1"), live("5", "DK: TV2 Sport 1")])
+                             live("3", "Sky Sports Mix"), live("4", "TV 2 Sport - 1", group: "Sports"), live("5", "DK: TV2 Sport 1")])
 assert(listed.channels(named: "Sky Sports Main Event HD").map(\.id) == ["live-1", "live-2"])
 assert(listed.channels(named: "TV2 Sport 1").map(\.id) == ["live-4", "live-5"] && listed.channels(named: "HD").isEmpty)
 
 assert(listed.channels(named: "TV2 Sport 1 Norge HD").map(\.id) == ["live-4"])   // the other one is Danish
-let common = ChannelMatcher([live("1", "DE: Sky Sport 1 HD"), live("2", "Sky Sport 1"), live("3", "TV3 Sport", group: "Denmark")])
+let common = ChannelMatcher([live("1", "DE: Sky Sport 1 HD"), live("2", "Sky Sport 1", group: "Sports"), live("3", "TV3 Sport", group: "Denmark")])
 assert(common.channels(named: "Sky Sport 1 Deutsch HD").map(\.id) == ["live-1"])
 assert(common.channels(named: "TV3 Sport Dansk HD [$] 📺").map(\.id) == ["live-3"])
 
