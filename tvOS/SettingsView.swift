@@ -35,6 +35,7 @@ struct SettingsView: View {
 
                 Section("About") {
                     LabeledContent("Version", value: Self.version)
+                    NavigationLink("Open-Source Licenses") { LicensesView() }
                 }
             }
         }
