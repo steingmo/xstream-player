@@ -143,28 +143,13 @@ struct SourceEditor: View {
         }
     }
 
-    private var defaultName: String {
-        let address: String
-        switch kind {
-        case .xtream: address = Xtream.base(server)
-        case .m3u: address = playlist
-        case .xmlPortal: address = XMLPortal.normalizedBase(portal)
-        }
-        return URL(string: address)?.host ?? "Server"
-    }
-
     private func check() async {
         guard let draft = draftKind else { return }
         checking = true
         problem = nil
         defer { checking = false }
         do {
-            let found: [String]
-            switch draft {
-            case .xtream(let s): found = try await Xtream.categories(s)
-            case .m3u(let path): found = try await loadM3U(path: path).map(\.group)
-            case .xmlPortal(let p): found = try await XMLPortal.categories(p)
-            }
+            let found = try await draft.categories()
             guard draft == draftKind else { return }   // edited while we were asking
             groups = filter.sorted(found)
             if groups.isEmpty { problem = "Signed in, but this server has no categories." }
@@ -177,7 +162,7 @@ struct SourceEditor: View {
         guard let kind = draftKind else { return }
         var saved = source
         let trimmed = name.trimmingCharacters(in: .whitespaces)
-        saved.name = trimmed.isEmpty ? defaultName : trimmed
+        saved.name = trimmed.isEmpty ? kind.defaultName : trimmed
         saved.kind = kind
         if !groups.isEmpty { filter.known.formUnion(groups) }
         saved.filter = filter

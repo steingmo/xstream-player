@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zaplivo servers</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f5f5f7; --card: #fff; --text: #1d1d1f; --soft: #6e6e73; --line: #d2d2d7; --accent: #6b2fd6; --bad: #c4231c; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #141416; --card: #1f1f23; --text: #f5f5f7; --soft: #a1a1a6; --line: #3a3a3f; --accent: #a78bfa; --bad: #ff6961; } }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 32px 20px 80px; }
+  h1 { font-size: 28px; margin: 0 0 24px; }
+  h2 { font-size: 20px; margin: 0 0 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; margin-bottom: 16px; }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .grow { flex: 1; min-width: 160px; overflow-wrap: anywhere; }
+  .soft { color: var(--soft); font-size: 14px; }
+  .bad { color: var(--bad); }
+  label { display: block; margin-bottom: 14px; font-weight: 600; font-size: 14px; }
+  label.check { display: flex; gap: 10px; align-items: center; font-weight: 400; font-size: 16px; margin-bottom: 8px; overflow-wrap: anywhere; }
+  input:not([type=checkbox]), select { display: block; width: 100%; margin-top: 4px; padding: 10px 12px; font: inherit; font-weight: 400; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; }
+  input[type=checkbox] { width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
+  button { font: inherit; font-weight: 600; padding: 9px 16px; border-radius: 9px; border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; }
+  button.main { background: var(--accent); border-color: var(--accent); color: var(--card); }
+  button.danger { color: var(--bad); }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  #pin { font-size: 28px; letter-spacing: .3em; text-align: center; max-width: 240px; }
+  #list { max-height: 50vh; overflow: auto; margin: 16px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Zaplivo servers</h1>
+  <p id="message" class="card" role="status" hidden></p>
+
+  <form id="login" class="card">
+    <label>Code shown on the TV
+      <input id="pin" inputmode="numeric" autocomplete="off" maxlength="6" required autofocus></label>
+    <button class="main">Connect</button>
+  </form>
+
+  <section id="home" hidden>
+    <div id="servers"></div>
+    <button id="add" class="main">Add a server</button>
+  </section>
+
+  <form id="edit" class="card" autocomplete="off" hidden>
+    <h2 id="editTitle"></h2>
+    <label>Type
+      <select name="type">
+        <option value="xtream">Xtream Codes</option>
+        <option value="m3u">M3U link</option>
+        <option value="xmlPortal">XML portal</option>
+      </select></label>
+    <label>Name (optional) <input name="name"></label>
+    <label><span id="addressLabel"></span> <input name="address" autocapitalize="off" spellcheck="false"></label>
+    <div data-for="xmlPortal">
+      <label>Login path <input name="loginPath" autocapitalize="off" spellcheck="false"></label>
+      <label>Directory path <input name="directoryPath" autocapitalize="off" spellcheck="false"></label>
+    </div>
+    <div data-for="xtream xmlPortal">
+      <label>Username <input name="username" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
+      <label>Password <input name="password" type="password" autocomplete="new-password"></label>
+    </div>
+    <div data-for="xtream">
+      <label class="check"><input type="checkbox" name="live"> Live TV</label>
+      <label class="check"><input type="checkbox" name="movies"> Movies</label>
+    </div>
+    <div class="row"><button class="main">Save</button><button type="button" data-home>Cancel</button></div>
+  </form>
+
+  <form id="cats" class="card" hidden>
+    <h2 id="catsTitle"></h2>
+    <p id="catsLoading" class="soft">Signing in to the server…</p>
+    <div id="catsBody" hidden>
+      <label>Find a category <input id="find" type="search"></label>
+      <div class="row"><button type="button" id="all">Show all</button><button type="button" id="none">Hide all</button></div>
+      <div id="list"></div>
+      <label class="check"><input type="checkbox" id="showNew"> Show new categories automatically</label>
+    </div>
+    <div class="row"><button class="main" id="saveCats" disabled>Save</button><button type="button" data-home>Back</button></div>
+  </form>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const types = { xtream: "Xtream Codes", m3u: "M3U link", xmlPortal: "XML portal" };
+let token = "", servers = [], editing = null, choosing = null;
+
+function show(id) {
+  for (const s of ["login", "home", "edit", "cats"]) $(s).hidden = s !== id;
+  scrollTo(0, 0);
+}
+function say(text, bad) {
+  $("message").hidden = !text;
+  $("message").textContent = text || "";
+  $("message").classList.toggle("bad", !!bad);
+}
+async function call(path, body) {
+  let reply;
+  try {
+    reply = await fetch("/api/" + path, {
+      method: body ? "POST" : "GET",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      body: body && JSON.stringify(body)
+    });
+  } catch {
+    throw new Error("Can't reach the Apple TV. Is the “Manage Servers” screen still open?");
+  }
+  const data = await reply.json();
+  if (reply.status === 401 && path !== "login") show("login");
+  if (!reply.ok) throw new Error(data.error);
+  return data;
+}
+/* Runs one action at a time and shows what went wrong, if anything did. */
+async function run(button, action) {
+  if (button) button.disabled = true;
+  say("");
+  try { await action(); } catch (e) { say(e.message, true); }
+  if (button) button.disabled = false;
+}
+function el(tag, text, className) {
+  const e = document.createElement(tag);
+  if (text) e.textContent = text;
+  if (className) e.className = className;
+  return e;
+}
+function button(text, className, action) {
+  const b = el("button", text, className);
+  b.type = "button";
+  b.onclick = () => run(b, action);
+  return b;
+}
+
+async function home() {
+  servers = await call("servers");
+  $("servers").replaceChildren(...servers.map(s => {
+    const card = el("div", "", "card"), info = el("div", "", "grow"), row = el("div", "", "row");
+    info.append(el("strong", s.name), el("div", [types[s.type], s.address].filter(Boolean).join(" · "), "soft"));
+    if (s.current) info.append(el("div", "Showing on the TV", "soft"));
+    row.append(info);
+    if (!s.current) row.append(button("Show on TV", "", async () => { await call("select", { id: s.id }); await home(); }));
+    row.append(
+      button("Categories", "", () => openCategories(s)),
+      button("Edit", "", () => openEditor(s)),
+      button("Remove", "danger", async () => {
+        if (row.dataset.sure) { await call("delete", { id: s.id }); await home(); say(s.name + " was removed."); return; }
+        row.dataset.sure = "1";
+        row.lastChild.textContent = "Really remove?";
+        setTimeout(() => { delete row.dataset.sure; row.lastChild.textContent = "Remove"; }, 4000);
+      }));
+    card.append(row);
+    return card;
+  }));
+  if (!servers.length) $("servers").append(el("p", "No servers yet.", "soft"));
+  show("home");
+}
+
+function fitFields() {
+  const f = $("edit").elements, type = f.type.value, keeps = editing && editing.type === type;
+  for (const d of $("edit").querySelectorAll("[data-for]")) d.hidden = !d.dataset.for.split(" ").includes(type);
+  $("addressLabel").textContent = type === "m3u" ? "Playlist link" : type === "xtream" ? "Server address" : "Portal address";
+  f.address.placeholder = type === "m3u" && keeps ? "Leave empty to keep the current link"
+    : type === "xtream" ? "http://example.com:8080" : "https://…";
+  f.password.placeholder = keeps ? "Leave empty to keep the current password" : "";
+}
+function openEditor(s) {
+  editing = s;
+  const f = $("edit").elements;
+  $("edit").reset();
+  $("editTitle").textContent = s ? "Edit " + s.name : "Add a server";
+  f.type.value = s ? s.type : "xtream";
+  for (const k of ["name", "address", "username", "loginPath", "directoryPath"]) f[k].value = s ? s[k] : "";
+  f.live.checked = s ? s.live : true;
+  f.movies.checked = s ? s.movies : true;
+  fitFields();
+  show("edit");
+}
+async function openCategories(s) {
+  choosing = null;
+  $("catsTitle").textContent = "Categories on " + s.name;
+  $("catsLoading").hidden = false;
+  $("catsBody").hidden = true;
+  $("saveCats").disabled = true;
+  show("cats");
+  try {
+    const data = await call("categories", { id: s.id });
+    choosing = s;
+    $("find").value = "";
+    $("showNew").checked = data.showNew;
+    $("list").replaceChildren(...data.categories.map(c => {
+      const label = el("label", "", "check"), box = el("input");
+      box.type = "checkbox";
+      box.checked = c.shown;
+      box.value = c.name;
+      label.append(box, el("span", c.name));
+      return label;
+    }));
+    $("catsBody").hidden = false;
+    $("saveCats").disabled = false;
+  } finally { $("catsLoading").hidden = true; }
+}
+const boxes = () => [...$("list").querySelectorAll("input")];
+const tick = on => () => { for (const b of boxes()) if (!b.parentNode.hidden) b.checked = on; };
+
+$("login").onsubmit = e => {
+  e.preventDefault();
+  run(e.submitter, async () => {
+    token = (await call("login", { pin: $("pin").value.trim() })).token;
+    $("pin").value = "";
+    await home();
+  });
+};
+$("edit").onsubmit = e => {
+  e.preventDefault();
+  run(e.submitter, async () => {
+    const f = $("edit").elements, form = { live: f.live.checked, movies: f.movies.checked };
+    if (editing) form.id = editing.id;
+    for (const k of ["type", "name", "address", "username", "password", "loginPath", "directoryPath"]) form[k] = f[k].value;
+    const { id } = await call("servers", form);
+    await home();
+    try {
+      await openCategories(servers.find(s => s.id === id));
+      say("Saved, and the sign-in works. Choose what to show, or go back.");
+    } catch (error) {
+      show("home");
+      say("Saved, but the server didn't let the Apple TV in: " + error.message, true);
+    }
+  });
+};
+$("cats").onsubmit = e => {
+  e.preventDefault();
+  run(e.submitter, async () => {
+    const hidden = boxes().filter(b => !b.checked).map(b => b.value);
+    await call("categories/save", { id: choosing.id, hidden, showNew: $("showNew").checked });
+    await home();
+    say("Categories saved.");
+  });
+};
+$("edit").elements.type.onchange = fitFields;
+$("add").onclick = () => { say(""); openEditor(null); };
+$("all").onclick = tick(true);
+$("none").onclick = tick(false);
+$("find").oninput = () => {
+  const q = $("find").value.trim().toLowerCase();
+  for (const b of boxes()) b.parentNode.hidden = !b.value.toLowerCase().includes(q);
+};
+for (const b of document.querySelectorAll("[data-home]")) b.onclick = () => run(b, home);
+</script>
+</body>
+</html>

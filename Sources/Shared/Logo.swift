@@ -21,6 +21,18 @@ final class LogoCache: @unchecked Sendable {
         return c
     }()
 
+    #if os(tvOS)
+    // Its own disk cache, so logos are there at once the next time the app opens.
+    private let session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.urlCache = URLCache(memoryCapacity: 4_000_000, diskCapacity: 80_000_000, directory: nil)
+        config.requestCachePolicy = .returnCacheDataElseLoad
+        return URLSession(configuration: config)
+    }()
+    #else
+    private let session = URLSession.shared
+    #endif
+
     private func key(_ url: URL, _ maxPixelSize: Int) -> NSString {
         "\(maxPixelSize)|\(url.absoluteString)" as NSString
     }
@@ -32,7 +44,7 @@ final class LogoCache: @unchecked Sendable {
     func image(for url: URL, maxPixelSize: Int) async -> PlatformImage? {
         let k = key(url, maxPixelSize)
         if let hit = cache.object(forKey: k) { return hit }
-        guard let (data, response) = try? await URLSession.shared.data(from: url),
+        guard let (data, response) = try? await session.data(from: url),
               (response as? HTTPURLResponse)?.statusCode ?? 200 < 400,
               !Task.isCancelled else { return nil }
 

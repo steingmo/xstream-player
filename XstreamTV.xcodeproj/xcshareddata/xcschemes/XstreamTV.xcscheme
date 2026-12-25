@@ -6,7 +6,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "A1000000000000000000000B"
-               BuildableName = "Xstream.app"
+               BuildableName = "Zaplivo.app"
                BlueprintName = "XstreamTV"
                ReferencedContainer = "container:XstreamTV.xcodeproj">
             </BuildableReference>
@@ -19,7 +19,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "A1000000000000000000000B"
-               BuildableName = "Xstream.app"
+               BuildableName = "Zaplivo.app"
                BlueprintName = "XstreamTV"
                ReferencedContainer = "container:XstreamTV.xcodeproj">
             </BuildableReference>

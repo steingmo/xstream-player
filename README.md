@@ -95,8 +95,9 @@ The icon is generated, not checked in as artwork alone — edit
 
 ## Apple TV
 
-The same channel lists, guide and mpv playback, redesigned for the Siri Remote. Needs
-tvOS 17 or later, and Xcode 26 on the Mac that builds it.
+The Apple TV app is called **Zaplivo**, because other apps on the App Store already use
+names like Xstream. It has the same channel lists, guide and mpv playback, redesigned for
+the Siri Remote. Needs tvOS 17 or later, and Xcode 26 on the Mac that builds it.
 
 1. Open `XstreamTV.xcodeproj` and let it fetch MPVKit.
 2. Select the **XstreamTV** target ▸ *Signing & Capabilities*. It is set to the
@@ -105,8 +106,14 @@ tvOS 17 or later, and Xcode 26 on the Mac that builds it.
    To pair a real one: on the Apple TV open *Settings ▸ Remotes and Devices ▸ Remote App
    and Devices*, then in Xcode open *Window ▸ Devices and Simulators*.
 
-In the player: up/down changes channel, left opens the channel list on live TV, left/right
-skips in a film, select shows the controls, back closes them.
+In the player: clicking up/down changes channel, swiping down shows the stream's details
+(codec, bitrate, buffer and so on), left opens the channel list on live TV, left/right skips
+in a film, select shows the controls, back closes them.
+
+Servers can also be typed in from a computer or phone: *Settings ▸ Manage from a Computer or
+Phone* shows an address and a code. The page runs only while that screen is open, and never
+sends saved passwords to the browser. *Settings ▸ iCloud Backup* keeps the servers and
+favorites in your iCloud account, so another or a reset Apple TV can restore them.
 
 It shares `Sources/Shared` with the Mac app; everything else lives in `tvOS/`. Differences
 from the Mac: playlists are added by link rather than file, servers are kept in the Apple

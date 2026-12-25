@@ -3,8 +3,7 @@ import SwiftUI
 /// Categories, channels, and the guide for whichever channel is highlighted.
 struct BrowseView: View {
     @Environment(Library.self) private var library
-    @FocusState private var focused: Channel.ID?
-    @State private var highlighted: Channel?
+    @State private var highlight = Highlight()
 
     var body: some View {
         HStack(alignment: .top, spacing: 40) {
@@ -14,14 +13,11 @@ struct BrowseView: View {
             channelList
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .focusSection()
-            GuidePanel(channel: highlighted)
+            GuidePanel(highlight: highlight)
                 .frame(width: 460)
         }
         .clipShape(BelowTabBar())
-        .onChange(of: focused) { _, id in
-            if let id { highlighted = library.index.byID[id] }
-        }
-        .onChange(of: library.selectedID) { highlighted = nil }
+        .onChange(of: library.selectedID) { highlight.channel = nil }
     }
 
     private var categoryList: some View {
@@ -48,8 +44,7 @@ struct BrowseView: View {
             emptyState
         } else {
             List(channels) { channel in
-                ChannelButton(channel: channel) { library.watch(channel, from: channels) }
-                    .focused($focused, equals: channel.id)
+                BrowseRow(channel: channel, highlight: highlight) { library.watch(channel, from: channels) }
             }
             .roomForFocus()
             .id(library.group)   // a new category starts at the top
@@ -87,6 +82,31 @@ struct BrowseView: View {
             ContentUnavailableView("No Channels", systemImage: "tv",
                                    description: Text("Every category may be hidden. Check the server in Settings."))
         }
+    }
+}
+
+/// The channel the remote is resting on. Only the guide panel reads it, so moving through a
+/// list of thousands redraws the panel and never the list.
+@MainActor
+@Observable
+private final class Highlight {
+    var channel: Channel?
+}
+
+private struct BrowseRow: View {
+    let channel: Channel
+    let highlight: Highlight
+    let action: () -> Void
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        ChannelButton(channel: channel, action: action)
+            .focused($isFocused)
+            .task(id: isFocused) {
+                guard isFocused else { return }
+                try? await Task.sleep(for: .milliseconds(120))   // skip rows passed on the way
+                if !Task.isCancelled { highlight.channel = channel }
+            }
     }
 }
 
@@ -179,11 +199,11 @@ struct ProgrammeBar: View {
 
 private struct GuidePanel: View {
     @Environment(Library.self) private var library
-    let channel: Channel?
+    let highlight: Highlight
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            if let channel {
+            if let channel = highlight.channel {
                 LogoImage(url: channel.logo, width: 220, height: 120, placeholderFont: .largeTitle)
                 Text(channel.name).font(.headline)
                 let programmes = library.guide.programmes(channel)

@@ -51,6 +51,12 @@ struct RootView: View {
         )) {
             PlayerScreen().environment(library)
         }
+        .fullScreenCover(isPresented: Binding(
+            get: { library.isManaging },
+            set: { library.isManaging = $0 }
+        )) {
+            WebAdminView(library: library)
+        }
         .fullScreenCover(item: $adding) { source in
             SourceEditor(source: source).environment(library)
         }
@@ -61,12 +67,18 @@ struct RootView: View {
             Image(systemName: "play.tv")
                 .font(.system(size: 110))
                 .foregroundStyle(.tint)
-            Text("Welcome to Xstream").font(.title).bold()
+            Text("Welcome to Zaplivo").font(.title).bold()
             Text("Add the server or playlist link from your TV provider to get started.\nYour iPhone can act as the keyboard while you type.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
-            Button("Add a Server") { adding = .blank }
-                .padding(.top, 20)
+            VStack(spacing: 20) {
+                Button("Add a Server") { adding = .blank }
+                Button("Add from a Computer or Phone") { library.isManaging = true }
+                if let backup = library.cloud.saved, !backup.servers.isEmpty {
+                    Button("Restore \(backup.serverCount) from iCloud") { library.restoreBackup() }
+                }
+            }
+            .padding(.top, 20)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

@@ -130,6 +130,39 @@ enum BufferProfile: String, CaseIterable, Identifiable {
     }
 }
 
+/// What a stream turned out to be, beyond the headline size, codec and rates.
+struct StreamFormat: Equatable {
+    var container: String?
+    var decoder: String?
+    var transfer: String?
+    var sampleRate: Int64 = 0
+
+    var containerLabel: String? {
+        guard let first = container?.split(separator: ",").first else { return nil }
+        switch first {
+        case "hls": return "HLS"
+        case "mpegts": return "MPEG-TS"
+        case "matroska": return "Matroska"
+        case "mov": return "MP4"
+        default: return first.uppercased()
+        }
+    }
+
+    var decoderLabel: String? {
+        guard let decoder, !decoder.isEmpty else { return nil }
+        return decoder == "no" ? "Software" : "Hardware"
+    }
+
+    var dynamicRange: String? {
+        switch transfer {
+        case nil, "": return nil
+        case "pq": return "HDR (PQ)"
+        case "hlg": return "HDR (HLG)"
+        default: return "SDR"
+        }
+    }
+}
+
 // MARK: - MPV Player Controller
 
 @MainActor
@@ -156,6 +189,7 @@ final class PlayerController {
     private(set) var videoWidth: Int64 = 0
     private(set) var videoHeightValue: Int64 = 0
     private(set) var videoFPS: Double = 0
+    private(set) var videoCodec: String?
     private(set) var droppedFrames: Int64 = 0
     private(set) var audioCodec: String?
     private(set) var audioChannels: Int64 = 0
@@ -163,6 +197,7 @@ final class PlayerController {
     private(set) var videoBitrate: Double = 0
     private(set) var audioBitrate: Double = 0
     private(set) var downloadSpeedBytesPerSec: Double = 0
+    private(set) var format = StreamFormat()
     private(set) var adaptiveBufferTier: BufferProfile = .fast
 
     var effectiveBufferProfile: BufferProfile {
@@ -263,7 +298,6 @@ final class PlayerController {
     @ObservationIgnored private var recentStallTimestamps: [TimeInterval] = []
     @ObservationIgnored private var lastStallTimestamp: TimeInterval = 0
     @ObservationIgnored private var videoHeight: Int64 = 0
-    @ObservationIgnored private var videoCodec: String?
     @ObservationIgnored private var lastErrorLog: String?
     @ObservationIgnored private var sleepActivity: NSObjectProtocol?
     @ObservationIgnored private var reconnectTask: Task<Void, Never>?
@@ -362,6 +396,7 @@ final class PlayerController {
         videoBitrate = 0
         audioBitrate = 0
         downloadSpeedBytesPerSec = 0
+        format = StreamFormat()
         if channel.streamID != nil && playbackSpeed != 1.0 {
             playbackSpeed = 1.0
         }
@@ -441,6 +476,7 @@ final class PlayerController {
         videoBitrate = 0
         audioBitrate = 0
         downloadSpeedBytesPerSec = 0
+        format = StreamFormat()
         audioTracks = []
         subtitleTracks = []
         errorMessage = nil
@@ -734,6 +770,10 @@ final class PlayerController {
         mpv_observe_property(handle, 0, "video-bitrate", MPV_FORMAT_DOUBLE)
         mpv_observe_property(handle, 0, "audio-bitrate", MPV_FORMAT_DOUBLE)
         mpv_observe_property(handle, 0, "cache-speed", MPV_FORMAT_INT64)
+        mpv_observe_property(handle, 0, "file-format", MPV_FORMAT_STRING)
+        mpv_observe_property(handle, 0, "hwdec-current", MPV_FORMAT_STRING)
+        mpv_observe_property(handle, 0, "video-params/gamma", MPV_FORMAT_STRING)
+        mpv_observe_property(handle, 0, "audio-params/samplerate", MPV_FORMAT_INT64)
         mpv_observe_property(handle, 0, "track-list/count", MPV_FORMAT_INT64)
         mpv_observe_property(handle, 0, "aid", MPV_FORMAT_STRING)
         mpv_observe_property(handle, 0, "sid", MPV_FORMAT_STRING)
@@ -819,8 +859,14 @@ final class PlayerController {
                     }
 
                 case MPV_EVENT_PLAYBACK_RESTART:
+                    // mpv reports these only when they change, which they don't when the next
+                    // channel's sound has the same layout, and play() has just cleared them.
+                    let channels = Self.getInt(handle, "audio-params/channel-count")
+                    let sampleRate = Self.getInt(handle, "audio-params/samplerate")
                     Task { @MainActor [weak self] in
                         guard let self, self.isActive else { return }
+                        if let channels { self.audioChannels = channels }
+                        if let sampleRate { self.format.sampleRate = sampleRate }
                         self.isLoading = false
                         self.isBuffering = false
                         self.hasStartedPlayback = true
@@ -1036,6 +1082,23 @@ final class PlayerController {
                 }
             }
 
+        case "file-format", "hwdec-current", "video-params/gamma":
+            guard prop.format == MPV_FORMAT_STRING, let ptr = prop.data,
+                  let cstr = ptr.assumingMemoryBound(to: UnsafePointer<CChar>?.self).pointee else { return }
+            let raw = String(cString: cstr)
+            Task { @MainActor [weak self] in
+                switch name {
+                case "file-format": self?.format.container = raw
+                case "hwdec-current": self?.format.decoder = raw
+                default: self?.format.transfer = raw
+                }
+            }
+
+        case "audio-params/samplerate":
+            guard prop.format == MPV_FORMAT_INT64, let ptr = prop.data else { return }
+            let rate = ptr.assumingMemoryBound(to: Int64.self).pointee
+            Task { @MainActor [weak self] in self?.format.sampleRate = rate }
+
         case "video-codec":
             guard prop.format == MPV_FORMAT_STRING, let ptr = prop.data,
                   let cstr = ptr.assumingMemoryBound(to: UnsafePointer<CChar>?.self).pointee else { return }
@@ -1080,6 +1143,11 @@ final class PlayerController {
         guard let cstr = mpv_get_property_string(handle, name) else { return nil }
         defer { mpv_free(cstr) }
         return String(cString: cstr)
+    }
+
+    private nonisolated static func getInt(_ handle: OpaquePointer, _ name: String) -> Int64? {
+        var value: Int64 = 0
+        return mpv_get_property(handle, name, MPV_FORMAT_INT64, &value) >= 0 ? value : nil
     }
 
     private nonisolated static func readTracks(_ handle: OpaquePointer) -> (audio: [MediaTrack], subtitles: [MediaTrack]) {

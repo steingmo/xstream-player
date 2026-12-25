@@ -300,4 +300,39 @@ assert(remotePlaylistURL(" https://x.example/list.m3u \n") != nil)
 assert(remotePlaylistURL("/Users/me/list.m3u") == nil)
 assert(remotePlaylistURL("http://") == nil)
 
+// Apple TV: the management page's requests, and the iCloud backup.
+let post = Data("POST /api/login?x=1 HTTP/1.1\r\nHost: tv\r\nContent-Length: 4\r\n\r\nabcd".utf8)
+if case .ready(let request) = WebRequest.parse(post) {
+    assert(request.method == "POST" && request.path == "/api/login", request.path)
+    assert(request.headers["host"] == "tv" && request.body == Data("abcd".utf8))
+} else { assertionFailure("complete request not recognised") }
+assert(WebRequest.parse(post.dropLast()) == .incomplete)            // body still arriving
+assert(WebRequest.parse(Data("GET / HT".utf8)) == .incomplete)
+assert(WebRequest.parse(Data("nonsense\r\n\r\n".utf8)) == .invalid)
+assert(WebRequest.parse(Data("POST / HTTP/1.1\r\nContent-Length: -1\r\n\r\n".utf8)) == .invalid)
+assert(WebRequest.parse(Data("POST / HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n".utf8)) == .invalid)
+assert(WebRequest.parse(Data(repeating: 65, count: WebRequest.maxHeader + 1)) == .invalid)
+
+let portal = Source(name: "Home", kind: .xtream(Server(host: "http://a.example", username: "u", password: "secret")))
+let link = Source(name: "List", kind: .m3u(path: "http://b.example/get?password=secret"))
+let page = String(decoding: try! JSONEncoder().encode([WebServer(portal, current: true), WebServer(link, current: false)]), as: UTF8.self)
+assert(!page.contains("secret"), page)                              // credentials never reach the browser
+
+var form = WebServerForm(id: nil, name: " ", type: "xtream", address: "http://c.example", username: "v")
+form.movies = false
+let edited = try! form.source(replacing: portal)
+assert(edited.id == portal.id && edited.name == "c.example" && edited.filter?.movies == false)
+assert(edited.kind == .xtream(Server(host: "http://c.example", username: "v", password: "secret")))  // blank keeps it
+assert((try? form.source(replacing: nil)) == nil)                   // a new server needs a password
+assert((try? form.source(replacing: link)) == nil)                  // and so does another type
+assert(try! WebServerForm(type: "m3u").source(replacing: link).kind == link.kind)
+assert((try? WebServerForm(type: "m3u", address: "file:///etc/passwd").source(replacing: nil)) == nil)
+
+var renamed = portal
+renamed.name = "Old name"
+let backup = ServerBackup(servers: [portal], favorites: [])
+assert(backup.missing(from: [link]) == [portal] && backup.missing(from: [renamed]).isEmpty)
+assert(backup.restored(into: [link, renamed]) == [link, portal])    // the backup wins, extras stay
+assert(try! JSONDecoder().decode(ServerBackup.self, from: JSONEncoder().encode(backup)).servers == [portal])
+
 print("ok — \(cs.count) channels parsed, all checks passed")
