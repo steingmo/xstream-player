@@ -16,7 +16,7 @@ struct FootballView: View {
     private var schedule: FootballSchedule { library.football }
 
     var body: some View {
-        let sections = sections
+        let sections = schedule.sections(at: library.guide.clock)
         NavigationStack {
             List {
                 ForEach(sections, id: \.title) { section in
@@ -49,21 +49,6 @@ struct FootballView: View {
             await schedule.update(source: library.currentSource, channels: library.index.channels,
                                   guide: library.guide, force: force)
         }
-    }
-
-    private var sections: [(title: String, matches: [Match])] {
-        let now = library.guide.clock
-        var live: [Match] = [], today: [Match] = [], tomorrow: [Match] = [], later: [Match] = [], untimed: [Match] = []
-        for match in schedule.matches {
-            guard let start = match.start, let stop = match.stop else { untimed.append(match); continue }
-            if stop <= now { continue }
-            if start <= now { live.append(match) }
-            else if Calendar.current.isDateInToday(start) { today.append(match) }
-            else if Calendar.current.isDateInTomorrow(start) { tomorrow.append(match) }
-            else { later.append(match) }
-        }
-        return [("On Now", live), ("Later Today", today), ("Tomorrow", tomorrow), ("After That", later),
-                ("Match Channels", untimed)].filter { !$0.1.isEmpty }
     }
 
     @ViewBuilder
@@ -111,7 +96,7 @@ private struct MatchLabel: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text(match.name).font(.headline).lineLimit(1)
-                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(match.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 if isOn, let start = match.start, let stop = match.stop {
                     ProgrammeBar(programme: Programme(id: match.id, title: "", summary: "", start: start, stop: stop),
                                  date: clock)
@@ -120,12 +105,6 @@ private struct MatchLabel: View {
             }
             Spacer(minLength: 0)
         }
-    }
-
-    private var subtitle: String {
-        let first = match.channels[0].name
-        let channels = match.channels.count == 1 ? first : "\(first) and \(match.channels.count - 1) more"
-        return match.detail.isEmpty ? channels : "\(match.detail) · \(channels)"
     }
 }
 

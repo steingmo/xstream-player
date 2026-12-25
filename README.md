@@ -22,6 +22,10 @@ handoff to VLC whenever you want it.
   MPEG-TS, MKV, audio/subtitle track switching, VOD scrubbing, and Theater Mode),
   or hand any stream off to VLC with one click — or set VLC as your default player
   from the toolbar
+- **Football** — the ball above the channel list shows the matches on now and in the next two
+  days, each with the channels in your list that show it. Fixtures come from
+  [liveonsat.com](https://liveonsat.com), [steingmo.github.io/pl](https://steingmo.github.io/pl/)
+  and your portal's guide
 - **Export to M3U** — hand your channels to anything that reads a playlist. The
   list's own search and category filters are the picker: export what's visible,
   just your favorites, or the whole source. Exported URLs contain your portal

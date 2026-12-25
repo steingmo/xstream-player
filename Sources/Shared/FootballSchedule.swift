@@ -25,6 +25,21 @@ final class FootballSchedule {
     @ObservationIgnored private var fixtures: [Fixture] = []
     @ObservationIgnored private var sourceID: Source.ID?
 
+    /// The matches that aren't over yet, by day.
+    func sections(at now: Date) -> [(title: String, matches: [Match])] {
+        var live: [Match] = [], today: [Match] = [], tomorrow: [Match] = [], later: [Match] = [], untimed: [Match] = []
+        for match in matches {
+            guard let start = match.start, let stop = match.stop else { untimed.append(match); continue }
+            if stop <= now { continue }
+            if start <= now { live.append(match) }
+            else if Calendar.current.isDateInToday(start) { today.append(match) }
+            else if Calendar.current.isDateInTomorrow(start) { tomorrow.append(match) }
+            else { later.append(match) }
+        }
+        return [("On Now", live), ("Later Today", today), ("Tomorrow", tomorrow), ("After That", later),
+                ("Match Channels", untimed)].filter { !$0.1.isEmpty }
+    }
+
     /// Call when the channel list or the server changes. Downloads only when the last guide is
     /// old or `force` is set.
     func update(source: Source?, channels: [Channel], guide: Guide, force: Bool = false) async {
@@ -162,8 +177,7 @@ final class FootballSchedule {
     // MARK: Saved between launches
 
     private nonisolated static func file(_ id: Source.ID) -> URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("football-\(id.uuidString).json")
+        ChannelCache.directory.appendingPathComponent("football-\(id.uuidString).json")
     }
 
     private nonisolated static func load(_ id: Source.ID) async -> Saved? {

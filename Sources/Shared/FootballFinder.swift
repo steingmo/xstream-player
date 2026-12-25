@@ -22,6 +22,13 @@ struct Match: Identifiable, Hashable, Sendable {
     let stop: Date?
     let channels: [Channel]
 
+    /// "Premier League · Sky Sports Main Event and 5 more"
+    var subtitle: String {
+        guard let first = channels.first?.name else { return detail }
+        let shown = channels.count == 1 ? first : "\(first) and \(channels.count - 1) more"
+        return detail.isEmpty ? shown : "\(detail) · \(shown)"
+    }
+
     func isOn(at date: Date) -> Bool {
         guard let start, let stop else { return false }
         return start <= date && date < stop

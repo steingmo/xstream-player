@@ -420,6 +420,7 @@ enum ChannelCache {
 
     static func remove(sourceID: Source.ID) {
         try? FileManager.default.removeItem(at: url(for: sourceID))
+        try? FileManager.default.removeItem(at: directory.appendingPathComponent("football-\(sourceID.uuidString).json"))
     }
 }
 
