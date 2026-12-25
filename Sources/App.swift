@@ -305,7 +305,9 @@ struct ContentView: View {
         }
     }
 
-    var body: some View {
+    /// The window's content. `body` is split in three because the compiler gives up on
+    /// type-checking the layout and every modifier as one expression.
+    private var layout: some View {
         ZStack {
             NavigationSplitView {
                 VStack(spacing: 0) {
@@ -578,6 +580,10 @@ struct ContentView: View {
             .zIndex(20)
         }
         }
+    }
+
+    private var playbackWiring: some View {
+        layout
         .onAppear {
             // Pull any newer iCloud Drive sync file on startup before selecting a source.
             _ = try? CloudSync.pullIfNeeded(force: false, mergeWithLocal: false)
@@ -635,6 +641,10 @@ struct ContentView: View {
             closeMiniPlayer()
             if player.isActive { player.stop() }
         }
+    }
+
+    var body: some View {
+        playbackWiring
         .onReceive(NotificationCenter.default.publisher(for: .xstreamPlaybackPreferencesChanged)) { _ in
             player.syncPreferencesFromDefaults()
         }
