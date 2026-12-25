@@ -740,6 +740,11 @@ final class PlayerController {
     }
 
     private func scheduleLiveReconnect(fallbackError: String) {
+        #if os(tvOS)
+        if engine == .mpv && !hasStartedPlayback, let activeChannel {
+            needsMPV.remove(activeChannel.id)   // mpv can't open it either, so the fault was elsewhere
+        }
+        #endif
         guard let channel = activeChannel,
               channel.streamID != nil,
               !isPaused,
