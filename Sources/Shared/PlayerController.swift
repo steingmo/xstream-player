@@ -489,9 +489,6 @@ final class PlayerController {
     /// Turns video output off while audio and the stream position are kept. tvOS forbids GPU
     /// work in the background, so the Apple TV app calls this when it leaves the screen.
     func setVideoEnabled(_ enabled: Bool) {
-        #if os(tvOS)
-        if engine == .apple { return }   // it looks after itself
-        #endif
         setString("vid", enabled ? "auto" : "no")
     }
 
