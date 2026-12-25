@@ -55,7 +55,7 @@ struct RemoteWatcher: UIViewRepresentable {
         /// The system's own Back handling has to wait for this one, and so never runs.
         func gestureRecognizer(_ recognizer: UIGestureRecognizer,
                                shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            other !== arrowRecognizer
+            other.allowedPressTypes.contains(NSNumber(value: UIPress.PressType.menu.rawValue))
         }
     }
 
