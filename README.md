@@ -110,6 +110,14 @@ In the player: clicking up/down changes channel, swiping down shows the stream's
 (codec, bitrate, buffer and so on), left opens the channel list on live TV, left/right skips
 in a film, select shows the controls, back closes them.
 
+The *Football* page lists the matches that are on now and in the next two days, each with the
+channels that show it. It reads them from an Xtream portal's complete guide (`xmltv.php`), or
+from the sports channels' own guides where the portal has no complete one, so it is only as
+good as what the provider sends.
+
+When a live channel freezes or won't start, Zaplivo moves to the same channel in another
+quality, from the same country. *Settings ▸ Automatic Backup Channel* turns that off.
+
 *Settings ▸ Player Engine* chooses between Apple's own player (HLS and MP4 only), mpv, and
 Automatic, which tries Apple's first and moves to mpv when a stream won't start or lacks
 sound or picture. *Match Frame Rate* switches the TV to the stream's frame rate, if the same

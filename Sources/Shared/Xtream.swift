@@ -38,13 +38,14 @@ struct Channel: Identifiable, Hashable, Sendable, Codable {
     var streamID: String? = nil
     /// Optional schedule or description text (e.g. XML portal `<epgdata>`).
     var notes: String? = nil
+    /// The channel's name in the portal's complete guide, in lowercase.
+    var epgID: String? = nil
 
     var quality: ChannelQuality? { Self.parseQuality(name) }
 
-    /// Detects quality tags like 4K/UHD/2160p, RAW, FHD/1080p, HD/720p, SD (including
-    /// Unicode superscript tags such as ᴴᴰ or ᴿᴬᵂ common on IPTV portals) on whole-word
-    /// boundaries so words like "Shadow" or "Draw" never false-match.
-    static func parseQuality(_ name: String) -> ChannelQuality? {
+    /// The name in capitals, split at everything but letters and digits, with the Unicode
+    /// superscript tags common on IPTV portals (such as ᴴᴰ or ᴿᴬᵂ) as plain letters.
+    static func words(_ name: String) -> [Substring] {
         var normalized = String()
         normalized.reserveCapacity(name.count)
         for ch in name {
@@ -74,9 +75,14 @@ struct Channel: Identifiable, Hashable, Sendable, Codable {
                 }
             }
         }
+        return normalized.split(separator: " ")
+    }
 
+    /// Detects quality tags like 4K/UHD/2160p, RAW, FHD/1080p, HD/720p, SD on whole-word
+    /// boundaries so words like "Shadow" or "Draw" never false-match.
+    static func parseQuality(_ name: String) -> ChannelQuality? {
         var best: ChannelQuality?
-        for token in normalized.split(separator: " ") {
+        for token in words(name) {
             let candidate: ChannelQuality?
             switch token {
             case "4K", "UHD", "2160P": candidate = .uhd4K
@@ -446,6 +452,7 @@ enum Xtream {
         let name: LossyString?
         let category_id: LossyString?
         let stream_icon: LossyString?
+        let epg_channel_id: LossyString?
     }
 
     private struct VodRow: Decodable {
@@ -500,6 +507,13 @@ enum Xtream {
         if let s = d[k] as? String, !s.isEmpty { return s }
         if let n = d[k] as? NSNumber { return n.stringValue }
         return nil
+    }
+
+    /// The guide of every channel at once, as XMLTV. It can be a hundred megabytes.
+    static func guideURL(_ s: Server) throws -> URL {
+        guard let url = URL(string: "\(base(s))/xmltv.php?username=\(esc(s.username))&password=\(esc(s.password))")
+        else { throw Err("Bad server address") }
+        return url
     }
 
     private static func fetch(_ s: Server, _ action: String? = nil, _ extra: String = "") async throws -> Data {
@@ -565,7 +579,7 @@ enum Xtream {
             out.append(Channel(id: "live-\(id)", name: name,
                                group: lc[r.category_id?.value ?? ""] ?? "Live",
                                logo: URL(string: r.stream_icon?.value ?? ""), url: url,
-                               streamID: id))
+                               streamID: id, epgID: r.epg_channel_id?.value?.lowercased()))
         }
 
         for r in vodRows {
