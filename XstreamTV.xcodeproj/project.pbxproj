@@ -206,7 +206,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = "App Icon & Top Shelf Image";
 				CODE_SIGN_ENTITLEMENTS = tvOS/Zaplivo.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEVELOPMENT_TEAM = 85KQFDH4D6;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = tvOS/Info.plist;
@@ -228,7 +228,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = "App Icon & Top Shelf Image";
 				CODE_SIGN_ENTITLEMENTS = tvOS/Zaplivo.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEVELOPMENT_TEAM = 85KQFDH4D6;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = tvOS/Info.plist;
@@ -273,7 +273,7 @@
 			repositoryURL = "https://github.com/mpvkit/MPVKit";
 			requirement = {
 				kind = exactVersion;
-				version = "1.1.0-n9.0.2";
+				version = "1.1.1";
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */

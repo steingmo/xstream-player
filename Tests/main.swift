@@ -335,4 +335,9 @@ assert(backup.missing(from: [link]) == [portal] && backup.missing(from: [renamed
 assert(backup.restored(into: [link, renamed]) == [link, portal])    // the backup wins, extras stay
 assert(try! JSONDecoder().decode(ServerBackup.self, from: JSONEncoder().encode(backup)).servers == [portal])
 
+// Apple TV: which mode the TV should switch to for a stream.
+assert(refreshRate(forFPS: 25) == 50 && refreshRate(forFPS: 49.95) == 50)   // no switch between these
+assert(refreshRate(forFPS: 23.98) == 23.976 && refreshRate(forFPS: 29.97) == 59.94)
+assert(refreshRate(forFPS: 0) == nil && refreshRate(forFPS: 37) == nil && refreshRate(forFPS: 90_000) == nil)
+
 print("ok — \(cs.count) channels parsed, all checks passed")

@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 /// Drops down over the picture: what is on, and what the stream is made of. A view of its own
@@ -55,11 +56,14 @@ struct StreamDetails: View {
              ? String(format: "%.4g kHz", Double(player.format.sampleRate) / 1000) : nil),
          ("Bitrate", bitrate(player.audioBitrate)),
          ("Track", player.audioTracks.first(where: \.selected)?.title),
+         ("Output", AVAudioSession.sharedInstance().currentRoute.outputs.first?.portName),
+         ("Sync offset", player.engine == .mpv ? String(format: "%+.0f ms", player.syncOffset * 1000) : nil),
          ("Subtitles", player.subtitleTracks.first(where: \.selected)?.title ?? "Off")]
     }
 
     private var connection: [Row] {
-        [("Quality", health),
+        [("Player", player.engine.label),
+         ("Quality", health),
          ("Download", bitrate(player.downloadSpeedBytesPerSec * 8)),
          ("Buffer", String(format: "%.1f s", player.bufferSeconds)),
          ("Buffer setting", player.bufferProfileDisplayLabel),

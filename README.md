@@ -110,6 +110,12 @@ In the player: clicking up/down changes channel, swiping down shows the stream's
 (codec, bitrate, buffer and so on), left opens the channel list on live TV, left/right skips
 in a film, select shows the controls, back closes them.
 
+*Settings ▸ Player Engine* chooses between Apple's own player (HLS and MP4 only), mpv, and
+Automatic, which tries Apple's first and moves to mpv when a stream won't start or lacks
+sound or picture. *Match Frame Rate* switches the TV to the stream's frame rate, if the same
+setting is on in the Apple TV's own Settings. With mpv, *Audio* in the player can also shift
+the sound earlier or later.
+
 Servers can also be typed in from a computer or phone: *Settings ▸ Manage from a Computer or
 Phone* shows an address and a code. The page runs only while that screen is open, and never
 sends saved passwords to the browser. *Settings ▸ iCloud Backup* keeps the servers and
@@ -117,8 +123,8 @@ favorites in your iCloud account, so another or a reset Apple TV can restore the
 
 It shares `Sources/Shared` with the Mac app; everything else lives in `tvOS/`. Differences
 from the Mac: playlists are added by link rather than file, servers are kept in the Apple
-TV's Keychain, and there is no VLC handoff, M3U export or sync with the Mac. HDR streams
-are shown in SDR.
+TV's Keychain, and there is no VLC handoff, M3U export or sync with the Mac. mpv shows
+HDR streams in SDR.
 
 ## Note
 
