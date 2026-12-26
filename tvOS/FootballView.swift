@@ -16,31 +16,38 @@ struct FootballView: View {
     private var schedule: FootballSchedule { library.football }
 
     var body: some View {
+        @Bindable var prefs = schedule.preferences
         let sections = schedule.sections(at: library.guide.clock)
         NavigationStack {
-            List {
-                ForEach(sections, id: \.title) { section in
-                    Section(section.title) {
-                        ForEach(section.matches) { row($0) }
+            VStack {
+                FootballToolbar(prefs: prefs)
+                List {
+                    ForEach(sections, id: \.title) { section in
+                        Section(section.title) {
+                            ForEach(section.matches) { row($0) }
+                        }
                     }
-                }
-                if !sections.isEmpty {
-                    Section {
-                        Button(schedule.isLoading ? "Refreshing…" : "Refresh") { refreshCount += 1 }
-                            .disabled(schedule.isLoading)
-                    } footer: {
-                        if let problem = schedule.problem {
-                            Text("Refresh failed: \(problem)")
-                        } else if let date = schedule.updatedAt {
-                            Text("From liveonsat.com, steingmo.github.io/pl and your provider's TV guide, read \(date.formatted(date: .abbreviated, time: .shortened)). \(schedule.waitingNote ?? "")")
+                    if !sections.isEmpty {
+                        Section {
+                            Button(schedule.isLoading ? "Refreshing…" : "Refresh") { refreshCount += 1 }
+                                .disabled(schedule.isLoading)
+                        } footer: {
+                            if let problem = schedule.problem {
+                                Text("Refresh failed: \(problem)")
+                            } else if let date = schedule.updatedAt {
+                                Text("From liveonsat.com, steingmo.github.io/pl and your provider's TV guide, read \(date.formatted(date: .abbreviated, time: .shortened)). \(schedule.waitingNote ?? "")")
+                            }
                         }
                     }
                 }
+                .roomForFocus()
+                .overlay { if sections.isEmpty { emptyState } }
+                .navigationDestination(for: Match.self) { MatchChannels(match: $0) }
             }
-            .roomForFocus()
-            .overlay { if sections.isEmpty { emptyState } }
-            .navigationDestination(for: Match.self) { MatchChannels(match: $0) }
         }
+        .alert("Match Reminder", isPresented: Binding(get: { prefs.problem != nil }, set: { if !$0 { prefs.problem = nil } })) {
+            Button("OK") { prefs.problem = nil }
+        } message: { Text(prefs.problem ?? "") }
         .task(id: Key(source: library.selectedID, index: library.indexVersion, isLoading: library.isLoading,
                       refresh: refreshCount)) {
             guard !library.isLoading else { return }   // the channel list is about to change
@@ -53,20 +60,26 @@ struct FootballView: View {
 
     @ViewBuilder
     private func row(_ match: Match) -> some View {
-        if match.channels.count == 1 {
-            Button {
-                library.watch(match.channels[0], from: match.channels)
-            } label: {
-                MatchLabel(match: match, clock: library.guide.clock)
+        let ranked = schedule.preferences.ranked(match, at: library.guide.clock, favorite: library.isFavorite)
+        NavigationLink(value: match) {
+            HStack {
+                MatchBadges(preferences: schedule.preferences, match: match)
+                MatchLabel(match: ranked, clock: library.guide.clock)
             }
-        } else {
-            NavigationLink(value: match) { MatchLabel(match: match, clock: library.guide.clock) }
         }
     }
 
     @ViewBuilder
     private var emptyState: some View {
-        if schedule.isLoading || library.isLoading {
+        if schedule.preferences.onlyMine {
+            ContentUnavailableView {
+                Label("No Matches for My Teams", systemImage: "star")
+            } description: {
+                Text("Follow a team to see its matches here when available.")
+            } actions: {
+                Button("Show All Matches") { schedule.preferences.onlyMine = false }
+            }
+        } else if schedule.isLoading || library.isLoading {
             ProgressView("Looking for matches…")
         } else {
             ContentUnavailableView {
@@ -114,10 +127,20 @@ private struct MatchChannels: View {
     let match: Match
 
     var body: some View {
+        let prefs = library.football.preferences
+        let ranked = prefs.ranked(match, at: library.guide.clock, favorite: library.isFavorite)
         List {
             Section(match.name) {
-                ForEach(match.channels) { channel in
-                    ChannelButton(channel: channel) { library.watch(channel, from: match.channels) }
+                if let first = ranked.channels.first {
+                    Button { library.watch(first, from: ranked.channels) } label: {
+                        Label("Watch · \(first.name)", systemImage: "play.fill")
+                    }
+                }
+                MatchActions(match: match, preferences: prefs, clock: library.guide.clock)
+            }
+            Section("All Channels") {
+                ForEach(ranked.channels) { channel in
+                    ChannelButton(channel: channel) { library.watch(channel, from: ranked.channels) }
                 }
             }
         }

@@ -25,7 +25,9 @@ handoff to VLC whenever you want it.
 - **Football** — the ball above the channel list shows the matches on now and in the next two
   days, each with the channels in your list that show it. Fixtures come from
   [liveonsat.com](https://liveonsat.com), [steingmo.github.io/pl](https://steingmo.github.io/pl/)
-  and your portal's guide
+  and your portal's guide. Open a match to follow either team, set a macOS notification
+  5, 10 or 15 minutes before kick-off, or play the first ranked channel with *Watch*.
+  Use *My Teams* to filter matches and the sliders to manage teams, reminders and region.
 - **Export to M3U** — hand your channels to anything that reads a playlist. The
   list's own search and category filters are the picker: export what's visible,
   just your favorites, or the whole source. Exported URLs contain your portal
@@ -119,6 +121,14 @@ channels in your list that show it. Fixtures come from [liveonsat.com](https://l
 which names the channels of every country, and [steingmo.github.io/pl](https://steingmo.github.io/pl/).
 Matches found in an Xtream portal's own guide are added to them. Both sites are read at most
 every six hours, and only when the page is open.
+
+On both platforms, open a match to follow teams or set a reminder for the listed
+kick-off time. Zaplivo shows reminders while the app is active, including during
+playback. If you reopen it after the reminder time but before kick-off, it shows
+the reminder then. Teams, reminders and preferred region are local to each device.
+In *Football Settings*, add a team by name or choose a broadcast region. *Watch*
+prioritizes favorite channels, then region and advertised quality. Recent playback
+failures lower a channel's priority for five minutes. All channels remain selectable.
 
 When a live channel freezes or won't start, Zaplivo moves to the same channel in another
 quality, from the same country. *Settings ▸ Automatic Backup Channel* turns that off.

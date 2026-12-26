@@ -492,4 +492,31 @@ assert(!frozenAfter(41, stuck: false) && !frozenAfter(50, stuck: true) && !froze
 assert(!frozenAfter(60, stuck: true) && !frozenAfter(61, stuck: false) && frozenAfter(70, stuck: true))  // fourth stall
 assert(frozenAfter(300, stuck: false, failed: true))
 
+await MainActor.run {
+    let suite = "football-tests-\(UUID())"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let prefs = FootballPreferences(defaults: defaults)
+    let fixture = Match(id: "test", name: "Man Utd – KÍ", detail: "", start: kickOff, stop: kickOff + 7200,
+                        channels: [sports[1], sports[0], sports[2]])
+    prefs.toggle("Manchester United")
+    assert(prefs.follows(fixture) && !prefs.follows("Man City"))
+    prefs.toggle("Man Utd")
+    assert(!prefs.follows(fixture))
+    prefs.toggle("KI")
+    prefs.country = "DK"
+    let restored = FootballPreferences(defaults: defaults)
+    assert(restored.follows(fixture) && restored.country == "DK")
+    assert(restored.ranked(fixture, at: kickOff) { _ in false }.channels.first == sports[2])
+    assert(restored.ranked(fixture, at: kickOff) { $0 == sports[0] }.channels.first == sports[0])
+    restored.failed(sports[0], now: kickOff)
+    assert(restored.ranked(fixture, at: kickOff + 299) { $0 == sports[0] }.channels.last == sports[0])
+    assert(restored.ranked(fixture, at: kickOff + 300) { $0 == sports[0] }.channels.first == sports[0])
+    for minutes in [5, 10, 15] {
+        let reminder = MatchReminder(id: fixture.id, name: fixture.name, start: kickOff, minutes: minutes)
+        let due = kickOff - Double(minutes * 60)
+        assert(!reminder.isDue(at: due - 1) && reminder.isDue(at: due) && !reminder.isDue(at: kickOff))
+    }
+}
+
 print("ok — \(cs.count) channels parsed, all checks passed")

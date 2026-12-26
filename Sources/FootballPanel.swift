@@ -27,8 +27,10 @@ struct FootballPanel: View {
     @State private var refreshed = 0
 
     var body: some View {
+        @Bindable var prefs = schedule.preferences
         let sections = schedule.sections(at: guide.clock)
         VStack(spacing: 0) {
+            FootballToolbar(prefs: prefs)
             List {
                 ForEach(sections, id: \.title) { section in
                     Section(section.title) {
@@ -40,6 +42,9 @@ struct FootballPanel: View {
             Divider()
             footer
         }
+        .alert("Match Reminder", isPresented: Binding(get: { prefs.problem != nil }, set: { if !$0 { prefs.problem = nil } })) {
+            Button("OK") { prefs.problem = nil }
+        } message: { Text(prefs.problem ?? "") }
         .task(id: Key(source: source?.id, generation: generation, loading: loading, refresh: refreshCount)) {
             guard !loading else { return }   // the channel list is about to change
             let force = refreshed != refreshCount
@@ -48,11 +53,21 @@ struct FootballPanel: View {
         }
     }
 
-    private func row(_ match: Match) -> some View {
-        DisclosureGroup(isExpanded: Binding(
+    private func row(_ original: Match) -> some View {
+        let prefs = schedule.preferences
+        let match = prefs.ranked(original, at: guide.clock, favorite: isFavorite)
+        return DisclosureGroup(isExpanded: Binding(
             get: { opened.contains(match.id) },
             set: { if $0 { opened.insert(match.id) } else { opened.remove(match.id) } }
         )) {
+            if let first = match.channels.first {
+                Button { onPlay(first, match.channels) } label: {
+                    Label("Watch · \(first.name)", systemImage: "play.fill").lineLimit(1)
+                }
+                .buttonStyle(.borderless)
+            }
+            MatchActions(match: match, preferences: prefs, clock: guide.clock)
+                .buttonStyle(.borderless)
             ForEach(match.channels) { channel in
                 ChannelRow(channel: channel, guide: guide, server: server, isFavorite: isFavorite(channel),
                            isPlaying: playingID == channel.id,
@@ -61,7 +76,10 @@ struct FootballPanel: View {
                     .onTapGesture(count: 2) { onPlay(channel, match.channels) }
             }
         } label: {
-            MatchRow(match: match, clock: guide.clock)
+            HStack(spacing: 4) {
+                MatchBadges(preferences: prefs, match: match)
+                MatchRow(match: match, clock: guide.clock)
+            }
                 .contentShape(Rectangle())
                 .onTapGesture {
                     if opened.remove(match.id) == nil { opened.insert(match.id) }
@@ -105,7 +123,15 @@ struct FootballPanel: View {
 
     @ViewBuilder
     private var emptyState: some View {
-        if schedule.isLoading || loading {
+        if schedule.preferences.onlyMine {
+            ContentUnavailableView {
+                Label("No Matches for My Teams", systemImage: "star")
+            } description: {
+                Text("Follow a team to see its matches here when available.")
+            } actions: {
+                Button("Show All Matches") { schedule.preferences.onlyMine = false }
+            }
+        } else if schedule.isLoading || loading {
             ProgressView()
         } else {
             ContentUnavailableView("No Matches Found", systemImage: "soccerball",

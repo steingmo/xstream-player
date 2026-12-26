@@ -14,6 +14,9 @@ struct XstreamTVApp: App {
         WindowGroup {
             RootView()
                 .environment(library)
+                .task(id: scenePhase == .active ? library.football.preferences.reminders : []) {
+                    if scenePhase == .active { await library.football.preferences.presentReminders() }
+                }
                 .onChange(of: scenePhase) { _, phase in
                     switch phase {
                     case .background: library.enterBackground()
@@ -46,12 +49,14 @@ struct RootView: View {
                 }
             }
         }
+        .overlay(alignment: .top) { KickoffBanner(preferences: library.football.preferences) }
         .task(id: library.loadKey) { await library.load() }
         .fullScreenCover(isPresented: Binding(
             get: { library.watching != nil },
             set: { if !$0 { library.stopWatching() } }
         )) {
             PlayerScreen().environment(library)
+                .overlay(alignment: .top) { KickoffBanner(preferences: library.football.preferences) }
         }
         .fullScreenCover(isPresented: Binding(
             get: { library.isManaging },
@@ -88,4 +93,19 @@ struct RootView: View {
 
 extension Source {
     static var blank: Source { Source(name: "", kind: .xtream(Server())) }
+}
+
+private struct KickoffBanner: View {
+    let preferences: FootballPreferences
+
+    var body: some View {
+        VStack {
+            ForEach(preferences.visibleReminders) { item in
+                Label("\(item.name) · Kick-off at \(item.start.formatted(date: .omitted, time: .shortened))", systemImage: "bell.fill")
+                    .padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+            }
+        }
+        .padding()
+        .allowsHitTesting(false)
+    }
 }

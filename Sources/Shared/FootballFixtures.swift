@@ -180,6 +180,8 @@ struct ChannelMatcher {
         "PRIMEVIDEO", "ARENASPORT", "ARENAPREMIUM", "SETANTASPORT", "BEINSPORT", "TV",
     ]
 
+    static let regions = Set(countries.values).sorted()
+
     private static let countries: [String: String] = {
         let names = [
             "UK": "UK GB ENG ENGLAND BRITAIN BRITISH", "IE": "IE IRL IRELAND IRISH", "DK": "DK DEN DNK DANSK DANMARK DENMARK DANISH",

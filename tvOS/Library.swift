@@ -354,7 +354,7 @@ final class Library {
             while true {
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled else { return }
-                guard BackupChannel.isEnabled, !replayOnReturn, !player.isPaused || player.errorMessage != nil else {
+                guard !replayOnReturn, !player.isPaused || player.errorMessage != nil else {
                     watch = FreezeWatch()
                     continue
                 }
@@ -362,7 +362,8 @@ final class Library {
                                               failed: player.errorMessage != nil || player.reconnectAttempt >= 2,
                                               at: Date())
                 guard isFrozen else { continue }
-                guard await !switchToBackup() else { return }
+                if let watching { football.preferences.failed(watching) }
+                if BackupChannel.isEnabled, await switchToBackup() { return }
                 // Nothing to move to, so leave it to the player to reconnect.
                 try? await Task.sleep(for: .seconds(60))
                 watch = FreezeWatch()

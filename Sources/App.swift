@@ -1,3 +1,4 @@
+import UserNotifications
 import Sparkle
 import SwiftUI
 import UniformTypeIdentifiers
@@ -27,7 +28,16 @@ final class PlaybackMenuBridge {
     var onRefresh: (() -> Void)?
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = self
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
     }
@@ -631,6 +641,9 @@ struct ContentView: View {
             if selected == nil { Task { selected = sources.first?.id } }
             wireMenuBridge()
             syncMenuBridge()
+        }
+        .onChange(of: player.errorMessage != nil || player.reconnectAttempt >= 2) { _, failed in
+            if failed, let channel = player.activeChannel { football.preferences.failed(channel) }
         }
         .onChange(of: player.activeChannel) { _, active in
             if active == nil {

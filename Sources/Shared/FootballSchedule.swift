@@ -6,6 +6,8 @@ import Observation
 @MainActor
 @Observable
 final class FootballSchedule {
+    let preferences = FootballPreferences()
+
     private struct Saved: Codable {
         let fetchedAt: Date
         let broadcasts: [Broadcast]
@@ -33,7 +35,7 @@ final class FootballSchedule {
     /// The matches that aren't over yet, by day.
     func sections(at now: Date) -> [(title: String, matches: [Match])] {
         var live: [Match] = [], today: [Match] = [], tomorrow: [Match] = [], later: [Match] = [], untimed: [Match] = []
-        for match in matches {
+        for match in matches where !preferences.onlyMine || preferences.follows(match) {
             guard let start = match.start, let stop = match.stop else { untimed.append(match); continue }
             if stop <= now { continue }
             if start <= now { live.append(match) }
