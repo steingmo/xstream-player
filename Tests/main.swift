@@ -340,4 +340,156 @@ assert(refreshRate(forFPS: 25) == 50 && refreshRate(forFPS: 49.95) == 50)   // n
 assert(refreshRate(forFPS: 23.98) == 23.976 && refreshRate(forFPS: 29.97) == 59.94)
 assert(refreshRate(forFPS: 0) == nil && refreshRate(forFPS: 37) == nil && refreshRate(forFPS: 90_000) == nil)
 
+// Apple TV: finding football in a portal's guide.
+let kickOff = XMLTV.date("20261226150000 +0000")!
+assert(kickOff.timeIntervalSince1970 == 1_798_297_200)
+assert(XMLTV.date("20261226170000 +0200") == kickOff && XMLTV.date("202612261500") == kickOff)
+assert(XMLTV.date("20261226100000 -0500") == kickOff && XMLTV.date("nonsense") == nil)
+assert(XMLTV.date("20280229000000")!.timeIntervalSince(XMLTV.date("20280228000000")!) == 86_400)
+assert(XMLTV.decodeEntities("Brighton &amp; Hove &#233;&#xe9; R&D") == "Brighton & Hove éé R&D")
+
+let xmltv = Data("""
+<?xml version="1.0"?><tv><channel id="a"><display-name>A & B</display-name></channel>
+<programme start="20261226145500 +0000" stop="20261226171500 +0000" channel="SkySports.uk"><title lang="en">Live: Arsenal v Brighton &amp; Hove Albion</title><desc>Premier League football.</desc></programme>
+<programme start="20261226150000 +0000" stop="20261226153000 +0000" channel="SkySports.uk"><title>Too short</title></programme>
+<programme start="20261220150000 +0000" stop="20261220180000 +0000" channel="SkySports.uk"><title>Over long ago</title></programme>
+<programme channel='tv3.dk' stop='20261226180000 +0100' start='20261226153000 +0100'><title><![CDATA[Superligaen: FC København - Brøndby IF, 18. runde]]></title><category>Fodbold</category><broken>
+<programme start="20261226150000 +0000" stop="20261226170000 +0000" channel="cut.off"><title>Old</title><previously-shown/>
+""".utf8)
+var guideItems: [XMLTV.Item] = []
+XMLTV.scan(xmltv, from: kickOff, to: kickOff.addingTimeInterval(86_400), minimum: 5400) { guideItems.append($0) }
+assert(guideItems.map(\.channel) == ["SkySports.uk", "tv3.dk", "cut.off"], "\(guideItems)")
+assert(guideItems[0].title == "Live: Arsenal v Brighton & Hove Albion" && guideItems[1].categories == ["Fodbold"])
+assert(guideItems[2].isRepeat && !guideItems[0].isRepeat)
+
+func football(_ title: String, _ summary: String = "", category: String = "", on channel: String = "x") -> String? {
+    FootballFinder.broadcast(channelKey: channel, start: kickOff, stop: kickOff.addingTimeInterval(7200), title: title,
+                             summary: summary, categories: [category]).map { "\($0.name)/\($0.detail)" }
+}
+func check(_ found: String?, _ expected: String?) { assert(found == expected, "\(found ?? "nil") instead of \(expected ?? "nil")") }
+check(football("Live: Arsenal v Brighton & Hove Albion", "Premier League football."), "Arsenal – Brighton & Hove Albion/Premier League")
+check(football("Superligaen: FC København - Brøndby IF, 18. runde"), "FC København – Brøndby IF/Superligaen")
+check(football("Bundesliga: FC Bayern München - FC St. Pauli"), "FC Bayern München – FC St. Pauli/Bundesliga")
+check(football("Betri deildin: HB - KÍ"), "HB – KÍ/Betri deildin")
+check(football("Live EPL Football", "Chelsea v Man Utd. Coverage from Stamford Bridge."), "Chelsea – Man Utd/")
+check(football("Premier League Football", "Live action as Leeds United v Everton (kick-off 3pm)."), "Leeds United – Everton/Premier League")
+check(football("Arsenal vs Chelsea", category: "Soccer"), "Arsenal – Chelsea/")
+check(football("Arsenal vs Chelsea", on: "skysportsfootball.uk"), "Arsenal – Chelsea/")
+check(football("Premier League 15:00 Schalke 04 v Hannover 96"), "Schalke 04 – Hannover 96/Premier League")
+check(football("Live Premier League"), "Live Premier League/Premier League")
+check(football("Premier League - Highlights"), nil)
+check(football("Premier League Darts: Littler v Humphries", "Live"), nil)
+check(football("Live NFL: Cowboys v Eagles", category: "Football"), nil)
+check(football("Handball Champions League: Kiel v Barcelona"), nil)
+check(football("Championship Rugby: Bath v Exeter"), nil)
+check(football("Australia v England", "The Ashes, fourth Test.", category: "Cricket"), nil)
+check(football("Kramer vs. Kramer", "Drama from 1979.", category: "Film"), nil)
+check(football("Football Focus"), nil)
+check(football("Arsenal v Chelsea Replay", "Premier League"), nil)
+
+func live(_ id: String, _ name: String, group: String = "UK| SPORTS", epg: String? = nil) -> Channel {
+    Channel(id: "live-\(id)", name: name, group: group, logo: nil, url: URL(string: "http://x/\(id).m3u8")!, streamID: id, epgID: epg)
+}
+let sports = [live("1", "UK: Sky Sports HD", epg: "sky"), live("2", "UK: Sky Sports FHD", epg: "sky"),
+              live("3", "DK: TV3 Sport", epg: "tv3"), live("4", "EPL 01: Arsenal vs Brighton @ 15:00"),
+              live("5", "EPL 02: Leeds vs Everton 15:00"), live("6", "PPV: Fury vs Joshua")]
+func on(_ channel: String, _ name: String, after minutes: Double, detail: String = "") -> Broadcast {
+    Broadcast(channelKey: channel, name: name, detail: detail, start: kickOff.addingTimeInterval(minutes * 60),
+              stop: kickOff.addingTimeInterval(minutes * 60 + 7200))
+}
+let matches = FootballFinder.matches([on("tv3", "FC Arsenal – Brighton", after: 30, detail: "Premier League"),
+                                      on("sky", "Arsenal – Brighton", after: 0), on("gone", "Leeds – Everton", after: 0),
+                                      on("sky", "HB – KÍ", after: -60)], channels: sports)
+assert(matches.map(\.name) == ["HB – KÍ", "Arsenal – Brighton", "Leeds – Everton"], "\(matches.map(\.name))")
+assert(matches[1].channels.first?.id == "live-2")                    // best picture first
+assert(Set(matches[1].channels.map(\.id)) == ["live-1", "live-2", "live-3", "live-4"] && matches[1].start == kickOff)
+assert(matches[1].detail == "Premier League" && matches[1].isOn(at: kickOff) && matches[2].start == nil)
+
+// Apple TV: fixtures from steingmo.github.io/pl, and the channels they name.
+let seasonPage = #"""
+const TEAMS = [ {n:"Man Utd", c:"MUN", bg:"#D"}, {n:"Nott'm Forest",  c:"NFO", bg:"#1"}, {n:"Leeds", c:"LEE", bg:"#2"} ];
+const FIXTURES = [["2026-12-26T15:00Z",18,0,1],["2026-12-29T20:00Z",19,2,0],["2027-05-08T14:00Z",36,1,2],["bad",1,0,9]];
+const OVERRIDES = {"MUN-NFO":"SKY","LEE-MUN":null};
+"""#
+let season = PremierLeaguePage.parse(seasonPage)
+assert(season.count == 3 && season[0].kickOff == kickOff && season[0].home == "Man Utd" && season[0].away == "Nott'm Forest")
+assert(season[0].channels.first == "Sky Sports Main Event" && season[1].channels.isEmpty)
+assert(season[2].channels.isEmpty)                                   // Saturday 15:00 British summer time
+assert(PremierLeaguePage.parse("<html>moved</html>").isEmpty)
+
+let listed = ChannelMatcher([live("1", "UK: SKY SPORTS MAIN EVENT FHD"), live("2", "UK| Sky Sport Main Event ᴴᴰ"),
+                             live("3", "Sky Sports Mix"), live("4", "TV 2 Sport - 1", group: "Sports"), live("5", "DK: TV2 Sport 1")])
+assert(listed.channels(named: "Sky Sports Main Event HD").map(\.id) == ["live-1", "live-2"])
+assert(listed.channels(named: "TV2 Sport 1").map(\.id) == ["live-4", "live-5"] && listed.channels(named: "HD").isEmpty)
+
+assert(listed.channels(named: "TV2 Sport 1 Norge HD").map(\.id) == ["live-4"])   // the other one is Danish
+let common = ChannelMatcher([live("1", "DE: Sky Sport 1 HD"), live("2", "Sky Sport 1", group: "Sports"), live("3", "TV3 Sport", group: "Denmark")])
+assert(common.channels(named: "Sky Sport 1 Deutsch HD").map(\.id) == ["live-1"])
+assert(common.channels(named: "TV3 Sport Dansk HD [$] 📺").map(\.id) == ["live-3"])
+
+let liveOnSatPage = #"""
+<h2 class = time_head>Saturday</h2><span class = comp_head>English Premier League - Week 18</span><div class = blockfix >
+<div class = fLeft style="width:270px;color:#800000">Brighton &amp; Hove v Leeds United</div><div class=notes></div>
+<div class="fLeft_time_live dynamic-time" data-timestamp="1798297200">ST: 07:00</div>
+<a class = chan_live_free onmouseover="return overlib('x');" onmouseout="return nd();">Sky Sports Main Event HD </a>
+<a class = chan_live_iptvcable onmouseout="return nd();">Prime Video Dansk [$]</a>
+<span class = comp_head>Russian Premier League - Week 3</span><div class = blockfix >
+<div class = fLeft style="x">Zenit v Spartak</div><div class=notes>POSTPONED</div><div data-timestamp="1798297200"></div>
+<span class = comp_head>Israeli State Cup - Round of 32</span><div class = blockfix >
+<div class = fLeft style="x">Hapoel v Maccabi</div><div class=notes></div><div data-timestamp="1798297200"></div>
+"""#
+let satellite = LiveOnSat.parse(liveOnSatPage, from: kickOff.addingTimeInterval(-60), to: kickOff.addingTimeInterval(60))
+assert(satellite == [Fixture(home: "Brighton & Hove", away: "Leeds United", competition: "Premier League", kickOff: kickOff,
+                             channels: ["Sky Sports Main Event HD", "Prime Video Dansk [$]"]),
+                     Fixture(home: "Hapoel", away: "Maccabi", competition: "Israeli State Cup", kickOff: kickOff, channels: [])], "\(satellite)")
+assert(LiveOnSat.parse(liveOnSatPage, from: kickOff.addingTimeInterval(60), to: .distantFuture).isEmpty)
+
+// Fixture pages: a few at a time, today's first, and none for a while after a refusal.
+actor Site {
+    var asked: [String] = []
+    let refusesAfter: Int
+    init(refusesAfter: Int) { self.refusesAfter = refusesAfter }
+    func answer(_ url: URL) -> FixtureStore.Answer {
+        asked.append(url.lastPathComponent)
+        return asked.count > refusesAfter ? .refused : .page("")
+    }
+}
+let friendly = Site(refusesAfter: .max), strict = Site(refusesAfter: 2)
+let politeStore = FixtureStore(file: nil, gap: .zero) { await friendly.answer($0) }
+let refusedStore = FixtureStore(file: nil, gap: .zero) { await strict.answer($0) }
+for _ in 1...3 { _ = await politeStore.update(); _ = await refusedStore.update() }
+let friendlyAsked = await friendly.asked, strictAsked = await strict.asked
+assert(friendlyAsked.count == FixtureStore.maxRequests && friendlyAsked.first == "2day.php", "\(friendlyAsked)")
+assert(strictAsked.count == 3, "\(strictAsked)")
+let stillDue = await politeStore.due().map(\.path), dueAfterRefusal = await refusedStore.due().count
+assert(stillDue == LiveOnSat.pages.dropFirst(4).map(\.path) && dueAfterRefusal == LiveOnSat.pages.count - 2)
+let dueNextDay = await politeStore.due(at: Date() + 23 * 3600).map(\.path)
+assert(dueNextDay.first == "2day" && dueNextDay.count == stillDue.count + 1, "\(dueNextDay)")
+
+func sameTeam(_ a: String, _ b: String) -> Bool { TeamNames.isSame(TeamNames.words(a), TeamNames.words(b)) }
+assert(sameTeam("Man Utd", "Manchester United") && sameTeam("Nott'm Forest", "Nottingham Forest") && sameTeam("Spurs", "Tottenham Hotspur"))
+assert(sameTeam("Brighton", "Brighton & Hove Albion") && sameTeam("FC København", "Copenhagen") && !sameTeam("Man City", "Man Utd"))
+
+let withFixtures = FootballFinder.matches(
+    [on("sky", "Manchester United – Nottingham Forest", after: -45), on("tv3", "Live Premier League", after: -30)],
+    fixtures: season, channels: [live("1", "UK: Sky Sports 5 HD", epg: "sky"), live("2", "Sky Sports Main Event"), live("3", "TV3", epg: "tv3")])
+assert(withFixtures.count == 1 && withFixtures[0].start == kickOff && withFixtures[0].name == "Man Utd – Nott'm Forest")
+assert(Set(withFixtures[0].channels.map(\.id)) == ["live-1", "live-2"], "\(withFixtures[0].channels)")
+
+// Apple TV: another entry of a channel that froze.
+let sameNames = [live("a", "UK: SKY SPORTS NEWS FHD"), live("b", "UK| Sky Sports News ᴴᴰ", group: "UK| SPORTS HD"),
+                 live("c", "UK: Sky Sports News 4K HEVC"), live("d", "UK: Sky Sports News SD", group: "UK| BACKUP"),
+                 live("e", "UK: Sky Sports News +1 HD"), live("f", "UK: Sky Sports News HD", group: "DE| SPORT")]
+assert(BackupChannel.candidates(for: sameNames[0], in: sameNames).map(\.id) == ["live-b", "live-d", "live-c"])
+
+var freeze = FreezeWatch()
+func frozenAfter(_ second: Double, stuck: Bool, failed: Bool = false) -> Bool {
+    freeze.isFrozen(stuck: stuck, failed: failed, at: kickOff.addingTimeInterval(second))
+}
+assert(!frozenAfter(0, stuck: true) && !frozenAfter(24, stuck: true) && frozenAfter(25, stuck: true))   // slow to start
+assert(!frozenAfter(26, stuck: false) && !frozenAfter(30, stuck: true) && !frozenAfter(39, stuck: true) && frozenAfter(40, stuck: true))
+assert(!frozenAfter(41, stuck: false) && !frozenAfter(50, stuck: true) && !frozenAfter(51, stuck: false))
+assert(!frozenAfter(60, stuck: true) && !frozenAfter(61, stuck: false) && frozenAfter(70, stuck: true))  // fourth stall
+assert(frozenAfter(300, stuck: false, failed: true))
+
 print("ok — \(cs.count) channels parsed, all checks passed")

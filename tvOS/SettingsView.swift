@@ -7,6 +7,7 @@ struct SettingsView: View {
     @State private var replacingBackup = false
     @AppStorage(PlaybackPrefs.autoSubtitlesKey) private var autoSubtitles = true
     @AppStorage(PlaybackPrefs.subtitleLangKey) private var subtitleLang = ""
+    @AppStorage(BackupChannel.key) private var useBackupChannel = true
     @AppStorage(DisplayMatcher.key) private var matchFrameRate = true
     @AppStorage(PlaybackPrefs.audioLangKey) private var audioLang = ""
 
@@ -22,6 +23,7 @@ struct SettingsView: View {
                     Picker("Player Engine", selection: $player.engineChoice) {
                         ForEach(EngineChoice.allCases) { Text($0.label).tag($0) }
                     }
+                    Toggle("Automatic Backup Channel", isOn: $useBackupChannel)
                     Toggle("Match Frame Rate", isOn: $matchFrameRate)
                     Picker("Buffer", selection: $player.bufferProfile) {
                         ForEach(BufferProfile.allCases) { Text($0.label).tag($0) }
@@ -35,7 +37,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Playback")
                 } footer: {
-                    Text("Automatic uses Apple's player where it can and mpv for the rest. For smoother movement, also turn on Match Frame Rate in the Apple TV's own Settings, under Video and Audio, Match Content.")
+                    Text("Automatic uses Apple's player where it can and mpv for the rest. Automatic Backup Channel moves a live channel that freezes to the same channel in another quality. For smoother movement, also turn on Match Frame Rate in the Apple TV's own Settings, under Video and Audio, Match Content.")
                 }
 
                 Section("Languages") {

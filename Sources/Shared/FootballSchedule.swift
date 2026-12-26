@@ -1,0 +1,215 @@
+import Foundation
+import Observation
+
+/// The football page's data: fixtures from two websites and the matches in the portal's own
+/// guide, paired with the channels in the list.
+@MainActor
+@Observable
+final class FootballSchedule {
+    private struct Saved: Codable {
+        let fetchedAt: Date
+        let broadcasts: [Broadcast]
+        let fixtures: [Fixture]
+    }
+
+    private nonisolated static let maxAge: TimeInterval = 6 * 3600
+    private nonisolated static let window: TimeInterval = 48 * 3600
+    private nonisolated static let maxChannelsAsked = 150
+
+    private(set) var matches: [Match] = []
+    private(set) var isLoading = false
+    private(set) var problem: String?
+    private(set) var fetchedAt: Date?
+    private var pagesReadAt: Date?
+    /// When anything on the page was last read.
+    var updatedAt: Date? { [fetchedAt, pagesReadAt].compactMap(\.self).max() }
+    /// The competitions whose fixtures haven't been read yet, or are out of date.
+    private(set) var waitingFor: [String] = []
+
+    @ObservationIgnored private var broadcasts: [Broadcast] = []
+    @ObservationIgnored private var fixtures: [Fixture] = []
+    @ObservationIgnored private var sourceID: Source.ID?
+
+    /// The matches that aren't over yet, by day.
+    func sections(at now: Date) -> [(title: String, matches: [Match])] {
+        var live: [Match] = [], today: [Match] = [], tomorrow: [Match] = [], later: [Match] = [], untimed: [Match] = []
+        for match in matches {
+            guard let start = match.start, let stop = match.stop else { untimed.append(match); continue }
+            if stop <= now { continue }
+            if start <= now { live.append(match) }
+            else if Calendar.current.isDateInToday(start) { today.append(match) }
+            else if Calendar.current.isDateInTomorrow(start) { tomorrow.append(match) }
+            else { later.append(match) }
+        }
+        return [("On Now", live), ("Later Today", today), ("Tomorrow", tomorrow), ("After That", later),
+                ("Match Channels", untimed)].filter { !$0.1.isEmpty }
+    }
+
+    /// What to tell the user when some competitions may be missing from the page.
+    var waitingNote: String? {
+        waitingFor.isEmpty ? nil : "Not up to date yet: \(waitingFor.joined(separator: ", ")). liveonsat.com limits how often it can be read, so these follow while this page is open."
+    }
+
+    /// Call when the channel list or the server changes, and cancel when the page closes: until
+    /// then it keeps reading the fixture pages that are due. The guide is downloaded only when
+    /// the last one is old or `force` is set.
+    func update(source: Source?, channels: [Channel], guide: Guide, force: Bool = false) async {
+        guard let source else { return }
+        if sourceID != source.id {
+            sourceID = source.id
+            broadcasts = []
+            fixtures = []
+            matches = []
+            fetchedAt = nil
+            problem = nil
+            if let saved = await Self.load(source.id) {
+                guard sourceID == source.id else { return }
+                broadcasts = saved.broadcasts
+                fixtures = saved.fixtures
+                fetchedAt = saved.fetchedAt
+            }
+        }
+        guard !channels.isEmpty else { return }
+        await pair(with: channels)
+        if Task.isCancelled { return }
+        if force || fetchedAt.map({ Date().timeIntervalSince($0) > Self.maxAge }) ?? true {
+            await refresh(source, channels: channels, guide: guide, force: force)
+        }
+        while !Task.isCancelled {
+            if await FixtureStore.shared.update() {
+                await pair(with: channels)
+                if !Task.isCancelled { pagesReadAt = await FixtureStore.shared.updatedAt }
+            }
+            await showWaiting()
+            try? await Task.sleep(for: .seconds(60))
+        }
+    }
+
+    private func refresh(_ source: Source, channels: [Channel], guide: Guide, force: Bool) async {
+        isLoading = true
+        defer { isLoading = false }
+        problem = nil
+        let league = await Self.premierLeague()
+        if Task.isCancelled { return }
+        if !league.isEmpty { fixtures = league }   // the old list beats none
+        await pair(with: channels)
+        _ = await FixtureStore.shared.update(force: force)
+        if Task.isCancelled { return }
+        await showWaiting()
+        await pair(with: channels)                 // the guide can take minutes, so show these first
+        if Task.isCancelled { return }
+        let hasFixtures = await FixtureStore.shared.updatedAt != nil || !fixtures.isEmpty
+
+        if case .xtream(let server) = source.kind {
+            do {
+                var guideMatches = try await Self.download(server)
+                if Task.isCancelled { return }
+                if await Self.pair(guideMatches, [], channels).allSatisfy({ $0.start == nil }) {
+                    // A guide that doesn't fit the channels.
+                    guideMatches = await askChannels(channels, server: server, guide: guide)
+                }
+                if Task.isCancelled { return }
+                broadcasts = guideMatches
+            } catch {
+                if Task.isCancelled { return }
+                let asked = await askChannels(channels, server: server, guide: guide)
+                if Task.isCancelled { return }
+                if !asked.isEmpty { broadcasts = asked }
+                if !hasFixtures && asked.isEmpty { problem = error.localizedDescription }
+            }
+        } else if !hasFixtures {
+            problem = "Couldn't reach the fixture lists."
+        }
+        await pair(with: channels)
+        guard !Task.isCancelled, sourceID == source.id, problem == nil else { return }
+        fetchedAt = Date()
+        Self.save(Saved(fetchedAt: Date(), broadcasts: broadcasts, fixtures: fixtures), source.id)
+    }
+
+    private func showWaiting() async {
+        let names = await FixtureStore.shared.due().map(\.name)
+        if !Task.isCancelled && names != waitingFor { waitingFor = names }
+    }
+
+    private func pair(with channels: [Channel]) async {
+        let from = Date().addingTimeInterval(-3 * 3600), to = Date().addingTimeInterval(Self.window)
+        let near = (await FixtureStore.shared.fixtures + fixtures).filter { $0.kickOff > from && $0.kickOff < to }
+        let result = await Self.pair(broadcasts, near, channels)
+        if !Task.isCancelled && result != matches { matches = result }
+    }
+
+    private static func pair(_ broadcasts: [Broadcast], _ fixtures: [Fixture], _ channels: [Channel]) async -> [Match] {
+        await Task.detached(priority: .userInitiated) {
+            FootballFinder.matches(broadcasts, fixtures: fixtures, channels: channels)
+        }.value
+    }
+
+    private func askChannels(_ channels: [Channel], server: Server, guide: Guide) async -> [Broadcast] {
+        let asked = await Task.detached(priority: .userInitiated) {
+            FootballFinder.sportsChannels(in: channels, limit: Self.maxChannelsAsked)
+        }.value
+        await withTaskGroup(of: Void.self) { group in   // the guide limits how many run at once
+            for channel in asked { group.addTask { await guide.load(channel, from: server) } }
+        }
+        return asked.flatMap { channel in
+            guide.programmes(channel).compactMap {
+                FootballFinder.broadcast(channelKey: Broadcast.key(for: channel), start: $0.start, stop: $0.stop,
+                                         title: $0.title, summary: $0.summary, categories: [channel.name])
+            }
+        }
+    }
+
+    // MARK: Fixture lists
+
+    private nonisolated static func premierLeague() async -> [Fixture] {
+        guard let (data, response) = try? await URLSession.shared.data(from: PremierLeaguePage.url),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return [] }
+        return await Task.detached(priority: .userInitiated) {
+            let to = Date().addingTimeInterval(7 * 86400)
+            return PremierLeaguePage.parse(String(decoding: data, as: UTF8.self)).filter { $0.kickOff > Date() - 3 * 3600 && $0.kickOff < to }
+        }.value
+    }
+
+    // MARK: The complete guide
+
+    private nonisolated static func download(_ server: Server) async throws -> [Broadcast] {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 120   // some portals write the file on request
+        let session = URLSession(configuration: configuration)
+        defer { session.finishTasksAndInvalidate() }
+        let (file, response) = try await session.download(from: try Xtream.guideURL(server))
+        defer { try? FileManager.default.removeItem(at: file) }
+        if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+            throw Err("The server's guide answered with HTTP \(http.statusCode).")
+        }
+        let data = try Data(contentsOf: file, options: .alwaysMapped)
+        let work = Task.detached(priority: .utility) {
+            var found: [Broadcast] = []
+            XMLTV.scan(data, from: Date(), to: Date().addingTimeInterval(window),
+                       minimum: FootballFinder.minimumLength) { item in
+                if let broadcast = FootballFinder.broadcast(
+                    channelKey: item.channel.lowercased(), start: item.start, stop: item.stop, title: item.title,
+                    subtitle: item.subtitle, summary: item.summary, categories: item.categories,
+                    isRepeat: item.isRepeat) { found.append(broadcast) }
+            }
+            return found
+        }
+        return await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+    }
+
+    // MARK: Saved between launches
+
+    private nonisolated static func file(_ id: Source.ID) -> URL {
+        ChannelCache.directory.appendingPathComponent("football-\(id.uuidString).json")
+    }
+
+    private nonisolated static func load(_ id: Source.ID) async -> Saved? {
+        await Task.detached(priority: .userInitiated) {
+            (try? Data(contentsOf: file(id))).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
+        }.value
+    }
+
+    private nonisolated static func save(_ saved: Saved, _ id: Source.ID) {
+        Task.detached(priority: .utility) { try? JSONEncoder().encode(saved).write(to: file(id), options: .atomic) }
+    }
+}

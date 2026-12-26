@@ -606,11 +606,11 @@ final class PlayerController {
         }
     }
 
-    func flashOSD(_ message: String) {
+    func flashOSD(_ message: String, for seconds: Double = 1.5) {
         osdMessage = message
         osdTask?.cancel()
         osdTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1.5))
+            try? await Task.sleep(for: .seconds(seconds))
             guard let self, !Task.isCancelled else { return }
             self.osdMessage = nil
         }

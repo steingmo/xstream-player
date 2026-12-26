@@ -155,6 +155,9 @@ struct ContentView: View {
     @State private var exportName = "channels"
     @State private var favorites = Favorites.load()
     @State private var guide = Guide()
+    @State private var football = FootballSchedule()
+    /// The channels of the match being watched, for next and previous channel.
+    @State private var matchChannels: [Channel] = []
     @State private var accountInfo: AccountInfo?
     @State private var loadingAccount = false
     @State private var probeResult: StreamProbeResult?
@@ -373,95 +376,19 @@ struct ContentView: View {
                 }
         } content: {
             VStack(spacing: 0) {
-                if loading && shown.isEmpty { ProgressView().padding() }
+                if loading && shown.isEmpty && group != Self.footballGroup { ProgressView().padding() }
                 if let error { Text(error).font(.caption).foregroundStyle(.red).padding(.horizontal, 10).padding(.vertical, 6).textSelection(.enabled) }
                 VStack(spacing: 6) {
-                    HStack(spacing: 6) {
-                        quickFilterPill("All", target: ChannelIndex.allGroup)
-                        quickFilterPill("Favorites", icon: "star.fill", count: favoriteChannels.count, target: ChannelIndex.favoritesGroup)
-                        quickFilterPill("Recent", icon: "clock", count: recentChannels.count, target: ChannelIndex.recentsGroup)
-                            .contextMenu {
-                                if !recentChannels.isEmpty {
-                                    Button("Clear Recent", role: .destructive) { clearRecents() }
-                                }
-                            }
-                        Spacer(minLength: 0)
-                        hdFilterPill
+                    ViewThatFits(in: .horizontal) {
+                        quickFilterRow(compact: false)
+                        quickFilterRow(compact: true)
                     }
-                    HStack(spacing: 6) {
-                        Picker("", selection: Binding(
-                            get: { index.categoryGroups.contains(group) ? group : ChannelIndex.allGroup },
-                            set: { group = $0 }
-                        )) {
-                            Text("All Categories").tag(ChannelIndex.allGroup)
-                            if !index.categoryGroups.isEmpty {
-                                Divider()
-                                ForEach(index.categoryGroups, id: \.self) { Text($0).tag($0) }
-                            }
-                        }
-                        .labelsHidden()
-                        .controlSize(.small)
-
-                        Text(query.trimmingCharacters(in: .whitespaces).isEmpty
-                             ? "\(shown.count)"
-                             : "\(shown.count) match\(shown.count == 1 ? "" : "es")")
-                            .font(.caption2)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                            .fixedSize()
-
-                        if group == ChannelIndex.recentsGroup && !recentChannels.isEmpty {
-                            Button("Clear", role: .destructive) { clearRecents() }
-                                .buttonStyle(.link)
-                                .font(.caption2)
-                                .help("Clear recent channels for this source")
-                        }
-                    }
+                    if group != Self.footballGroup { categoryRow }
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 7)
                 Divider()
-                // Selecting only shows the channel; double-click or Return plays it. Playing on
-                // select sent every channel the arrow keys passed over to the player.
-                List(shown, selection: Binding(get: { playing?.id }, set: { id in
-                    // Deferred: the setter runs inside the table's selection delegate, and
-                    // mutating @State there is reentrant.
-                    let c = id.flatMap { index.byID[$0] }
-                    Task { playing = c; playError = nil }
-                })) { c in
-                    ChannelRow(channel: c, guide: guide, server: currentServer,
-                               isFavorite: isFavorite(c),
-                               isPlaying: player.activeChannel?.id == c.id,
-                               onPlay: { play(c) },
-                               onToggleFavorite: { toggleFavorite(c) })
-                        .tag(c.id)
-                }
-                .contextMenu(forSelectionType: Channel.ID.self) { ids in
-                    if let id = ids.first, let c = index.byID[id] {
-                        Button("Play in Xstream") { playInBuiltIn(c) }
-                        Button("Open in VLC") { playInVLC(c) }
-                        Divider()
-                        Button(isFavorite(c) ? "Remove from Favorites" : "Add to Favorites") {
-                            toggleFavorite(c)
-                        }
-                        if group == ChannelIndex.recentsGroup || recentChannels.contains(where: { $0.id == c.id }) {
-                            Button("Remove from Recent") {
-                                removeRecent(c)
-                            }
-                        }
-                        if group == ChannelIndex.recentsGroup && !recentChannels.isEmpty {
-                            Button("Clear All Recent", role: .destructive) {
-                                clearRecents()
-                            }
-                        }
-                        Button("Test Stream Speed") {
-                            runStreamProbe(for: c)
-                        }
-                        .disabled(probingStream || probeBlockedByConnectionLimit)
-                    }
-                } primaryAction: { ids in
-                    if let id = ids.first, let c = index.byID[id] { play(c) }
-                }
+                if group == Self.footballGroup { footballPanel } else { channelList }
             }
             .navigationSplitViewColumnWidth(min: 240, ideal: 320)
             .toolbar {
@@ -580,6 +507,119 @@ struct ContentView: View {
             .zIndex(20)
         }
         }
+    }
+
+    /// `compact` leaves out the words next to an icon, for a narrow sidebar.
+    private func quickFilterRow(compact: Bool) -> some View {
+        HStack(spacing: 6) {
+            quickFilterPill("All", target: ChannelIndex.allGroup)
+            quickFilterPill(compact ? "" : "Favorites", icon: "star.fill", count: favoriteChannels.count, target: ChannelIndex.favoritesGroup)
+                .help("Favorites")
+                .accessibilityLabel("Favorites")
+            quickFilterPill(compact ? "" : "Recent", icon: "clock", count: recentChannels.count, target: ChannelIndex.recentsGroup)
+                .help("Recent")
+                .accessibilityLabel("Recent")
+                .contextMenu {
+                    if !recentChannels.isEmpty {
+                        Button("Clear Recent", role: .destructive) { clearRecents() }
+                    }
+                }
+            quickFilterPill("", icon: "soccerball", target: Self.footballGroup)
+                .help("Football matches on now and in the next two days")
+                .accessibilityLabel("Football")
+            Spacer(minLength: 0)
+            if group != Self.footballGroup { hdFilterPill }
+        }
+    }
+
+    private var categoryRow: some View {
+        HStack(spacing: 6) {
+            Picker("", selection: Binding(
+                get: { index.categoryGroups.contains(group) ? group : ChannelIndex.allGroup },
+                set: { group = $0 }
+            )) {
+                Text("All Categories").tag(ChannelIndex.allGroup)
+                if !index.categoryGroups.isEmpty {
+                    Divider()
+                    ForEach(index.categoryGroups, id: \.self) { Text($0).tag($0) }
+                }
+            }
+            .labelsHidden()
+            .controlSize(.small)
+
+            Text(query.trimmingCharacters(in: .whitespaces).isEmpty
+                 ? "\(shown.count)"
+                 : "\(shown.count) match\(shown.count == 1 ? "" : "es")")
+                .font(.caption2)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .fixedSize()
+
+            if group == ChannelIndex.recentsGroup && !recentChannels.isEmpty {
+                Button("Clear", role: .destructive) { clearRecents() }
+                    .buttonStyle(.link)
+                    .font(.caption2)
+                    .help("Clear recent channels for this source")
+            }
+        }
+    }
+
+    private var channelList: some View {
+        // Selecting only shows the channel; double-click or Return plays it. Playing on
+        // select sent every channel the arrow keys passed over to the player.
+        List(shown, selection: Binding(get: { playing?.id }, set: { id in
+            // Deferred: the setter runs inside the table's selection delegate, and
+            // mutating @State there is reentrant.
+            let c = id.flatMap { index.byID[$0] }
+            Task { playing = c; playError = nil }
+        })) { c in
+            ChannelRow(channel: c, guide: guide, server: currentServer,
+                       isFavorite: isFavorite(c),
+                       isPlaying: player.activeChannel?.id == c.id,
+                       onPlay: { play(c) },
+                       onToggleFavorite: { toggleFavorite(c) })
+                .tag(c.id)
+        }
+        .contextMenu(forSelectionType: Channel.ID.self) { ids in
+            if let id = ids.first, let c = index.byID[id] {
+                Button("Play in Xstream") { playInBuiltIn(c) }
+                Button("Open in VLC") { playInVLC(c) }
+                Divider()
+                Button(isFavorite(c) ? "Remove from Favorites" : "Add to Favorites") {
+                    toggleFavorite(c)
+                }
+                if group == ChannelIndex.recentsGroup || recentChannels.contains(where: { $0.id == c.id }) {
+                    Button("Remove from Recent") {
+                        removeRecent(c)
+                    }
+                }
+                if group == ChannelIndex.recentsGroup && !recentChannels.isEmpty {
+                    Button("Clear All Recent", role: .destructive) {
+                        clearRecents()
+                    }
+                }
+                Button("Test Stream Speed") {
+                    runStreamProbe(for: c)
+                }
+                .disabled(probingStream || probeBlockedByConnectionLimit)
+            }
+        } primaryAction: { ids in
+            if let id = ids.first, let c = index.byID[id] { play(c) }
+        }
+    }
+
+    private static let footballGroup = "Football page"   // no category of a portal is called this
+
+    private var footballPanel: some View {
+        FootballPanel(schedule: football, guide: guide, source: currentSource, channels: index.channels,
+                      generation: searchGeneration, loading: loading, playingID: player.activeChannel?.id,
+                      isFavorite: isFavorite,
+                      onPlay: { channel, others in
+                          matchChannels = others
+                          shown = others
+                          play(channel)
+                      },
+                      onToggleFavorite: toggleFavorite)
     }
 
     private var playbackWiring: some View {
@@ -714,7 +754,7 @@ struct ContentView: View {
         index = ChannelIndex(channels: filtered, filter: currentFilter)
         rebuildFavorites()
         rebuildRecents()
-        if group != ChannelIndex.recentsGroup && !index.groups.contains(group) { group = ChannelIndex.allGroup }
+        if group != ChannelIndex.recentsGroup && group != Self.footballGroup && !index.groups.contains(group) { group = ChannelIndex.allGroup }
         if let playing, index.byID[playing.id] != playing { self.playing = nil }
         if error == nil || error == Self.allHidden {
             error = !allChannels.isEmpty && index.channels.isEmpty ? Self.allHidden : nil
@@ -726,6 +766,7 @@ struct ContentView: View {
     }
 
     private func currentBasePool() -> [Channel] {
+        if group == Self.footballGroup { return matchChannels }
         let base = index.base(group: group, favorites: favoriteChannels, recents: recentChannels)
         return hdOnly ? base.filter { $0.quality?.isHighDefinition == true } : base
     }
@@ -794,7 +835,7 @@ struct ContentView: View {
                         .font(.caption2)
                         .foregroundStyle(active ? .white : (target == ChannelIndex.favoritesGroup ? .yellow : .secondary))
                 }
-                Text(label).font(.caption).fontWeight(active ? .semibold : .regular)
+                if !label.isEmpty { Text(label).font(.caption).fontWeight(active ? .semibold : .regular) }
                 if let count, count > 0 {
                     Text("\(count)")
                         .font(.caption2)
@@ -802,6 +843,8 @@ struct ContentView: View {
                         .opacity(active ? 0.85 : 0.65)
                 }
             }
+            .lineLimit(1)
+            .fixedSize()
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(
@@ -1425,7 +1468,8 @@ struct ContentView: View {
             closeMiniPlayer()
             player.stop()
             allChannels = []; index = .empty; favoriteNames = []; favoriteChannels = []
-            shown = []; group = ChannelIndex.allGroup; playing = nil; accountInfo = nil
+            if group != Self.footballGroup { group = ChannelIndex.allGroup }
+            shown = []; matchChannels = []; playing = nil; accountInfo = nil
             searchGeneration += 1
         }
         error = nil

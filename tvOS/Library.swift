@@ -11,6 +11,8 @@ final class Library {
     private(set) var sources = Store.load()
     private(set) var selectedID: Source.ID?
     private(set) var index = ChannelIndex.empty
+    /// Goes up whenever `index` is replaced; far cheaper to compare than the list itself.
+    private(set) var indexVersion = 0
     private(set) var favoriteChannels: [Channel] = []
     private(set) var recentChannels: [Channel] = []
     private(set) var accountInfo: AccountInfo?
@@ -31,6 +33,7 @@ final class Library {
 
     let cloud = CloudBackup()
     let guide = Guide()
+    let football = FootballSchedule()
     let player = PlayerController()
 
     private var allChannels: [Channel] = []
@@ -45,6 +48,11 @@ final class Library {
     @ObservationIgnored private var loadedID: Source.ID?
     @ObservationIgnored private var signingTask: Task<Void, Never>?
     @ObservationIgnored private var replayOnReturn = false
+    /// The entry of `zapList` that was chosen, which a backup channel may be standing in for.
+    private(set) var zapID: Channel.ID?
+    @ObservationIgnored private var freezeTask: Task<Void, Never>?
+    /// Entries that froze, so a bad evening doesn't go round in circles between two of them.
+    @ObservationIgnored private var frozen: [Channel.ID: Date] = [:]
     @ObservationIgnored private var videoSuspended = false
 
     init() {
@@ -199,6 +207,7 @@ final class Library {
         }.value
         guard build == buildCount else { return }   // a newer list or filter took over
         index = built.index
+        indexVersion += 1
         positions = built.positions
         rebuildFavorites()
         rebuildRecents()
@@ -268,21 +277,29 @@ final class Library {
     /// Plays `channel` from scratch. A delay shows its name at once but holds the stream back,
     /// so stepping past channels quickly doesn't open every one on the way.
     func start(_ channel: Channel, after delay: Duration = .zero) {
+        frozen = [:]
+        if zapList.contains(where: { $0.id == channel.id }) { zapID = channel.id }
+        play(channel, after: delay)
+    }
+
+    private func play(_ channel: Channel, after delay: Duration = .zero, isBackup: Bool = false) {
         signingTask?.cancel()
+        freezeTask?.cancel()
         signingTask = nil
         playError = nil
         watching = channel
-        guard delay > .zero else { return open(channel) }
+        guard delay > .zero else { return open(channel, isBackup: isBackup) }
         signingTask = Task {
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled, watching?.id == channel.id else { return }
-            open(channel)
+            open(channel, isBackup: isBackup)
         }
     }
 
     /// Opens the stream, signing a fresh link where the portal needs one.
-    private func open(_ channel: Channel) {
-        if let selectedID {
+    private func open(_ channel: Channel, isBackup: Bool) {
+        if channel.streamID != nil { watchForFreezes() }
+        if let selectedID, !isBackup {
             Recents.record(selectedID, channelName: channel.name, in: &recentsStore)
             Recents.save(recentsStore)
             rebuildRecents()
@@ -309,8 +326,8 @@ final class Library {
     }
 
     func zap(by offset: Int) {
-        guard zapList.count > 1, let watching,
-              let i = zapList.firstIndex(where: { $0.id == watching.id }) else { return }
+        guard zapList.count > 1, watching != nil,
+              let i = zapList.firstIndex(where: { $0.id == zapID }) else { return }
         let now = Date()
         let isStepping = now.timeIntervalSince(lastZap) < 0.8
         lastZap = now
@@ -318,12 +335,55 @@ final class Library {
     }
 
     func stopWatching() {
+        freezeTask?.cancel()
         signingTask?.cancel()
         signingTask = nil
         replayOnReturn = false
         playError = nil
         watching = nil
         player.stop()
+    }
+
+    // MARK: Backup channel
+
+    /// Moves a live channel that freezes to another entry of the same channel, if there is one.
+    private func watchForFreezes() {
+        freezeTask?.cancel()
+        freezeTask = Task {
+            var watch = FreezeWatch()
+            while true {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+                guard BackupChannel.isEnabled, !replayOnReturn, !player.isPaused || player.errorMessage != nil else {
+                    watch = FreezeWatch()
+                    continue
+                }
+                let isFrozen = watch.isFrozen(stuck: player.isLoading || player.isBuffering,
+                                              failed: player.errorMessage != nil || player.reconnectAttempt >= 2,
+                                              at: Date())
+                guard isFrozen else { continue }
+                guard await !switchToBackup() else { return }
+                // Nothing to move to, so leave it to the player to reconnect.
+                try? await Task.sleep(for: .seconds(60))
+                watch = FreezeWatch()
+            }
+        }
+    }
+
+    private func switchToBackup() async -> Bool {
+        guard let channel = watching else { return false }
+        let channels = index.channels
+        let found = await Task.detached(priority: .userInitiated) {
+            BackupChannel.candidates(for: channel, in: channels)
+        }.value
+        guard !Task.isCancelled, watching?.id == channel.id else { return false }
+        let now = Date()
+        frozen[channel.id] = now
+        guard let next = found.first(where: { now.timeIntervalSince(frozen[$0.id] ?? .distantPast) > 300 })
+        else { return false }
+        play(next, isBackup: true)
+        player.flashOSD("The channel froze. Now showing \(next.name).", for: 5)
+        return true
     }
 
     // MARK: Leaving and returning to the app

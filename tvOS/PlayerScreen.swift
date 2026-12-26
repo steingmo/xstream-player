@@ -518,7 +518,7 @@ private struct ZapList: View {
             }
             .roomForFocus()
             .onAppear {
-                guard let id = library.watching?.id else { return }
+                guard let id = library.zapID else { return }
                 proxy.scrollTo(id, anchor: .center)
                 Task {   // the row can take focus only once it is on screen
                     try? await Task.sleep(for: .milliseconds(50))

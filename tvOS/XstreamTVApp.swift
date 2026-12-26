@@ -37,6 +37,8 @@ struct RootView: View {
                 TabView {
                     BrowseView()
                         .tabItem { Label("Channels", systemImage: "list.and.film") }
+                    FootballView()
+                        .tabItem { Label("Football", systemImage: "soccerball") }
                     SearchView()
                         .tabItem { Label("Search", systemImage: "magnifyingglass") }
                     SettingsView()

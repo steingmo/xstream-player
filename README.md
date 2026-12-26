@@ -22,6 +22,10 @@ handoff to VLC whenever you want it.
   MPEG-TS, MKV, audio/subtitle track switching, VOD scrubbing, and Theater Mode),
   or hand any stream off to VLC with one click — or set VLC as your default player
   from the toolbar
+- **Football** — the ball above the channel list shows the matches on now and in the next two
+  days, each with the channels in your list that show it. Fixtures come from
+  [liveonsat.com](https://liveonsat.com), [steingmo.github.io/pl](https://steingmo.github.io/pl/)
+  and your portal's guide
 - **Export to M3U** — hand your channels to anything that reads a playlist. The
   list's own search and category filters are the picker: export what's visible,
   just your favorites, or the whole source. Exported URLs contain your portal
@@ -109,6 +113,15 @@ the Siri Remote. Needs tvOS 17 or later, and Xcode 26 on the Mac that builds it.
 In the player: clicking up/down changes channel, swiping down shows the stream's details
 (codec, bitrate, buffer and so on), left opens the channel list on live TV, left/right skips
 in a film, select shows the controls, back closes them.
+
+The *Football* page lists the matches that are on now and in the next two days, each with the
+channels in your list that show it. Fixtures come from [liveonsat.com](https://liveonsat.com),
+which names the channels of every country, and [steingmo.github.io/pl](https://steingmo.github.io/pl/).
+Matches found in an Xtream portal's own guide are added to them. Both sites are read at most
+every six hours, and only when the page is open.
+
+When a live channel freezes or won't start, Zaplivo moves to the same channel in another
+quality, from the same country. *Settings ▸ Automatic Backup Channel* turns that off.
 
 *Settings ▸ Player Engine* chooses between Apple's own player (HLS and MP4 only), mpv, and
 Automatic, which tries Apple's first and moves to mpv when a stream won't start or lacks
