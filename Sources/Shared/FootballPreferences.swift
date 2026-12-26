@@ -53,9 +53,10 @@ final class FootballPreferences {
     var teams: [String] { saved.teams }
     var reminders: [MatchReminder] { saved.reminders }
 
+    /// The sources write names differently: "Newcastle" on one is "Newcastle United" on another.
     func follows(_ team: String) -> Bool {
         let words = TeamNames.words(team)
-        return saved.teams.contains { TeamNames.words($0) == words }
+        return saved.teams.contains { TeamNames.isSame(TeamNames.words($0), words) }
     }
 
     func follows(_ match: Match) -> Bool { match.teams.contains(where: follows) }
@@ -65,7 +66,7 @@ final class FootballPreferences {
         let words = TeamNames.words(name)
         guard !words.isEmpty else { return }
         if follows(name) {
-            saved.teams.removeAll { TeamNames.words($0) == words }
+            saved.teams.removeAll { TeamNames.isSame(TeamNames.words($0), words) }
             if teams.isEmpty { onlyMine = false }
         } else {
             saved.teams.append(name)
