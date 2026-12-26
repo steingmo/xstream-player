@@ -20,6 +20,8 @@ final class FootballSchedule {
     private(set) var isLoading = false
     private(set) var problem: String?
     private(set) var fetchedAt: Date?
+    /// The competitions whose fixtures haven't been read yet, or are out of date.
+    private(set) var waitingFor: [String] = []
 
     @ObservationIgnored private var broadcasts: [Broadcast] = []
     @ObservationIgnored private var fixtures: [Fixture] = []
@@ -40,8 +42,14 @@ final class FootballSchedule {
                 ("Match Channels", untimed)].filter { !$0.1.isEmpty }
     }
 
-    /// Call when the channel list or the server changes. Downloads only when the last guide is
-    /// old or `force` is set.
+    /// What to tell the user when some competitions may be missing from the page.
+    var waitingNote: String? {
+        waitingFor.isEmpty ? nil : "Not up to date yet: \(waitingFor.joined(separator: ", ")). liveonsat.com limits how often it can be read, so these follow while this page is open."
+    }
+
+    /// Call when the channel list or the server changes, and cancel when the page closes: until
+    /// then it keeps reading the fixture pages that are due. The guide is downloaded only when
+    /// the last one is old or `force` is set.
     func update(source: Source?, channels: [Channel], guide: Guide, force: Bool = false) async {
         guard let source else { return }
         if sourceID != source.id {
@@ -61,16 +69,30 @@ final class FootballSchedule {
         guard !channels.isEmpty else { return }
         await pair(with: channels)
         if Task.isCancelled { return }
-        guard force || fetchedAt.map({ Date().timeIntervalSince($0) > Self.maxAge }) ?? true else { return }
+        if force || fetchedAt.map({ Date().timeIntervalSince($0) > Self.maxAge }) ?? true {
+            await refresh(source, channels: channels, guide: guide, force: force)
+        }
+        while !Task.isCancelled {
+            if await FixtureStore.shared.update() { await pair(with: channels) }
+            await showWaiting()
+            try? await Task.sleep(for: .seconds(60))
+        }
+    }
 
+    private func refresh(_ source: Source, channels: [Channel], guide: Guide, force: Bool) async {
         isLoading = true
         defer { isLoading = false }
         problem = nil
-        let found = await Self.downloadFixtures()
+        let league = await Self.premierLeague()
         if Task.isCancelled { return }
-        if !found.isEmpty { fixtures = found }   // the old list beats none
-        await pair(with: channels)               // the guide can take minutes, so show these first
+        if !league.isEmpty { fixtures = league }   // the old list beats none
+        await pair(with: channels)
+        _ = await FixtureStore.shared.update(force: force)
         if Task.isCancelled { return }
+        await showWaiting()
+        await pair(with: channels)                 // the guide can take minutes, so show these first
+        if Task.isCancelled { return }
+        let hasFixtures = await FixtureStore.shared.updatedAt != nil || !fixtures.isEmpty
 
         if case .xtream(let server) = source.kind {
             do {
@@ -87,9 +109,9 @@ final class FootballSchedule {
                 let asked = await askChannels(channels, server: server, guide: guide)
                 if Task.isCancelled { return }
                 if !asked.isEmpty { broadcasts = asked }
-                if found.isEmpty && asked.isEmpty { problem = error.localizedDescription }
+                if !hasFixtures && asked.isEmpty { problem = error.localizedDescription }
             }
-        } else if found.isEmpty {
+        } else if !hasFixtures {
             problem = "Couldn't reach the fixture lists."
         }
         await pair(with: channels)
@@ -98,8 +120,15 @@ final class FootballSchedule {
         Self.save(Saved(fetchedAt: Date(), broadcasts: broadcasts, fixtures: fixtures), source.id)
     }
 
+    private func showWaiting() async {
+        let names = await FixtureStore.shared.due().map(\.name)
+        if !Task.isCancelled && names != waitingFor { waitingFor = names }
+    }
+
     private func pair(with channels: [Channel]) async {
-        let result = await Self.pair(broadcasts, fixtures, channels)
+        let from = Date().addingTimeInterval(-3 * 3600), to = Date().addingTimeInterval(Self.window)
+        let near = (await FixtureStore.shared.fixtures + fixtures).filter { $0.kickOff > from && $0.kickOff < to }
+        let result = await Self.pair(broadcasts, near, channels)
         if !Task.isCancelled && result != matches { matches = result }
     }
 
@@ -126,25 +155,13 @@ final class FootballSchedule {
 
     // MARK: Fixture lists
 
-    /// One page after another, to go easy on a site that somebody runs for free.
-    private nonisolated static func downloadFixtures() async -> [Fixture] {
-        await Task.detached(priority: .userInitiated) {
-            let from = Date().addingTimeInterval(-3 * 3600), to = Date().addingTimeInterval(window)
-            var found: [Fixture] = []
-            for url in LiveOnSat.pages {
-                if let html = await page(url) { found += LiveOnSat.parse(html, from: from, to: to) }
-            }
-            if let html = await page(PremierLeaguePage.url) {
-                found += PremierLeaguePage.parse(html).filter { $0.kickOff > from && $0.kickOff < to }
-            }
-            return found
+    private nonisolated static func premierLeague() async -> [Fixture] {
+        guard let (data, response) = try? await URLSession.shared.data(from: PremierLeaguePage.url),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return [] }
+        return await Task.detached(priority: .userInitiated) {
+            let to = Date().addingTimeInterval(7 * 86400)
+            return PremierLeaguePage.parse(String(decoding: data, as: UTF8.self)).filter { $0.kickOff > Date() - 3 * 3600 && $0.kickOff < to }
         }.value
-    }
-
-    private nonisolated static func page(_ url: URL) async -> String? {
-        guard let (data, response) = try? await URLSession.shared.data(from: url),
-              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        return String(decoding: data, as: UTF8.self)
     }
 
     // MARK: The complete guide

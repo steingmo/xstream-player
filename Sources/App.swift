@@ -379,20 +379,9 @@ struct ContentView: View {
                 if loading && shown.isEmpty && group != Self.footballGroup { ProgressView().padding() }
                 if let error { Text(error).font(.caption).foregroundStyle(.red).padding(.horizontal, 10).padding(.vertical, 6).textSelection(.enabled) }
                 VStack(spacing: 6) {
-                    HStack(spacing: 6) {
-                        quickFilterPill("All", target: ChannelIndex.allGroup)
-                        quickFilterPill("Favorites", icon: "star.fill", count: favoriteChannels.count, target: ChannelIndex.favoritesGroup)
-                        quickFilterPill("Recent", icon: "clock", count: recentChannels.count, target: ChannelIndex.recentsGroup)
-                            .contextMenu {
-                                if !recentChannels.isEmpty {
-                                    Button("Clear Recent", role: .destructive) { clearRecents() }
-                                }
-                            }
-                        quickFilterPill("", icon: "soccerball", target: Self.footballGroup)
-                            .help("Football matches on now and in the next two days")
-                            .accessibilityLabel("Football")
-                        Spacer(minLength: 0)
-                        if group != Self.footballGroup { hdFilterPill }
+                    ViewThatFits(in: .horizontal) {
+                        quickFilterRow(compact: false)
+                        quickFilterRow(compact: true)
                     }
                     if group != Self.footballGroup { categoryRow }
                 }
@@ -517,6 +506,29 @@ struct ContentView: View {
             .transition(.opacity)
             .zIndex(20)
         }
+        }
+    }
+
+    /// `compact` leaves out the words next to an icon, for a narrow sidebar.
+    private func quickFilterRow(compact: Bool) -> some View {
+        HStack(spacing: 6) {
+            quickFilterPill("All", target: ChannelIndex.allGroup)
+            quickFilterPill(compact ? "" : "Favorites", icon: "star.fill", count: favoriteChannels.count, target: ChannelIndex.favoritesGroup)
+                .help("Favorites")
+                .accessibilityLabel("Favorites")
+            quickFilterPill(compact ? "" : "Recent", icon: "clock", count: recentChannels.count, target: ChannelIndex.recentsGroup)
+                .help("Recent")
+                .accessibilityLabel("Recent")
+                .contextMenu {
+                    if !recentChannels.isEmpty {
+                        Button("Clear Recent", role: .destructive) { clearRecents() }
+                    }
+                }
+            quickFilterPill("", icon: "soccerball", target: Self.footballGroup)
+                .help("Football matches on now and in the next two days")
+                .accessibilityLabel("Football")
+            Spacer(minLength: 0)
+            if group != Self.footballGroup { hdFilterPill }
         }
     }
 
@@ -831,6 +843,8 @@ struct ContentView: View {
                         .opacity(active ? 0.85 : 0.65)
                 }
             }
+            .lineLimit(1)
+            .fixedSize()
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(

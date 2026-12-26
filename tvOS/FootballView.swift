@@ -32,7 +32,7 @@ struct FootballView: View {
                         if let problem = schedule.problem {
                             Text("Refresh failed: \(problem)")
                         } else if let date = schedule.fetchedAt {
-                            Text("From liveonsat.com, steingmo.github.io/pl and your provider's TV guide, read \(date.formatted(date: .abbreviated, time: .shortened)).")
+                            Text("From liveonsat.com, steingmo.github.io/pl and your provider's TV guide, read \(date.formatted(date: .abbreviated, time: .shortened)). \(schedule.waitingNote ?? "")")
                         }
                     }
                 }
@@ -72,7 +72,7 @@ struct FootballView: View {
             ContentUnavailableView {
                 Label("No Matches Found", systemImage: "soccerball")
             } description: {
-                Text(schedule.problem ?? "No match in the next two days is on a channel you have.")
+                Text(schedule.problem ?? schedule.waitingNote ?? "No match in the next two days is on a channel you have.")
             } actions: {
                 Button("Look Again") { refreshCount += 1 }
             }

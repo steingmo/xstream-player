@@ -72,12 +72,27 @@ enum PremierLeaguePage {
 
 /// Reads liveonsat.com, which lists the channels of every country for each match.
 enum LiveOnSat {
+    struct Page: Sendable {
+        let path: String
+        let name: String
+        var url: URL { URL(string: "https://liveonsat.com/\(path).php")! }
+        var isToday: Bool { path == "2day" }
+    }
+
     /// Everything on today, and the coming weeks of the competitions with a page of their own.
     static let pages = [
-        "2day", "uk-england-premier-league", "uk-cup-competitions-all", "club-uefa-champions-league",
-        "club-uefa-europa-league", "club-uefa-europa-conference-league", "international-all-football",
-        "europe-denmark-superliga", "europe-spain-laliga", "europe-italy-serie-a", "europe-germany-bundesliga1",
-    ].map { URL(string: "https://liveonsat.com/\($0).php")! }
+        Page(path: "2day", name: "Today"),
+        Page(path: "uk-england-premier-league", name: "Premier League"),
+        Page(path: "club-uefa-champions-league", name: "Champions League"),
+        Page(path: "international-all-football", name: "Internationals"),
+        Page(path: "europe-denmark-superliga", name: "Superliga"),
+        Page(path: "uk-cup-competitions-all", name: "English cups"),
+        Page(path: "club-uefa-europa-league", name: "Europa League"),
+        Page(path: "europe-spain-laliga", name: "La Liga"),
+        Page(path: "europe-italy-serie-a", name: "Serie A"),
+        Page(path: "europe-germany-bundesliga1", name: "Bundesliga"),
+        Page(path: "club-uefa-europa-conference-league", name: "Conference League"),
+    ]
 
     static func parse(_ html: String, from: Date, to: Date) -> [Fixture] {
         var out: [Fixture] = []

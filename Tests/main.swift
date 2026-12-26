@@ -444,6 +444,28 @@ assert(satellite == [Fixture(home: "Brighton & Hove", away: "Leeds United", comp
                      Fixture(home: "Hapoel", away: "Maccabi", competition: "Israeli State Cup", kickOff: kickOff, channels: [])], "\(satellite)")
 assert(LiveOnSat.parse(liveOnSatPage, from: kickOff.addingTimeInterval(60), to: .distantFuture).isEmpty)
 
+// Fixture pages: a few at a time, today's first, and none for a while after a refusal.
+actor Site {
+    var asked: [String] = []
+    let refusesAfter: Int
+    init(refusesAfter: Int) { self.refusesAfter = refusesAfter }
+    func answer(_ url: URL) -> FixtureStore.Answer {
+        asked.append(url.lastPathComponent)
+        return asked.count > refusesAfter ? .refused : .page("")
+    }
+}
+let friendly = Site(refusesAfter: .max), strict = Site(refusesAfter: 2)
+let politeStore = FixtureStore(file: nil, gap: .zero) { await friendly.answer($0) }
+let refusedStore = FixtureStore(file: nil, gap: .zero) { await strict.answer($0) }
+for _ in 1...3 { _ = await politeStore.update(); _ = await refusedStore.update() }
+let friendlyAsked = await friendly.asked, strictAsked = await strict.asked
+assert(friendlyAsked.count == FixtureStore.maxRequests && friendlyAsked.first == "2day.php", "\(friendlyAsked)")
+assert(strictAsked.count == 3, "\(strictAsked)")
+let stillDue = await politeStore.due().map(\.path), dueAfterRefusal = await refusedStore.due().count
+assert(stillDue == LiveOnSat.pages.dropFirst(4).map(\.path) && dueAfterRefusal == LiveOnSat.pages.count - 2)
+let dueNextDay = await politeStore.due(at: Date() + 23 * 3600).map(\.path)
+assert(dueNextDay.first == "2day" && dueNextDay.count == stillDue.count + 1, "\(dueNextDay)")
+
 func sameTeam(_ a: String, _ b: String) -> Bool { TeamNames.isSame(TeamNames.words(a), TeamNames.words(b)) }
 assert(sameTeam("Man Utd", "Manchester United") && sameTeam("Nott'm Forest", "Nottingham Forest") && sameTeam("Spurs", "Tottenham Hotspur"))
 assert(sameTeam("Brighton", "Brighton & Hove Albion") && sameTeam("FC København", "Copenhagen") && !sameTeam("Man City", "Man Utd"))

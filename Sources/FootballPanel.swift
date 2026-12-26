@@ -85,6 +85,11 @@ struct FootballPanel: View {
                 Text("Updated \(date.formatted(date: .abbreviated, time: .shortened))")
                     .help("From liveonsat.com, steingmo.github.io/pl and your provider's TV guide")
             }
+            if !schedule.isLoading, let note = schedule.waitingNote {
+                Label("\(schedule.waitingFor.count) to come", systemImage: "clock")
+                    .help(note)
+                    .accessibilityLabel(note)
+            }
             Spacer(minLength: 0)
             Button { refreshCount += 1 } label: { Image(systemName: "arrow.clockwise") }
                 .buttonStyle(.plain)
