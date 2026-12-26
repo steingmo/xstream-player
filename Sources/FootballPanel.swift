@@ -81,8 +81,9 @@ struct FootballPanel: View {
                 Text("Looking for matches…")
             } else if let problem = schedule.problem {
                 Text("Refresh failed: \(problem)").lineLimit(2)
-            } else if let date = schedule.fetchedAt {
+            } else if let date = schedule.updatedAt {
                 Text("Updated \(date.formatted(date: .abbreviated, time: .shortened))")
+                    .lineLimit(1)
                     .help("From liveonsat.com, steingmo.github.io/pl and your provider's TV guide")
             }
             if !schedule.isLoading, let note = schedule.waitingNote {

@@ -89,7 +89,7 @@ actor FixtureStore {
         return hasRead
     }
 
-    private static func download(_ url: URL) async -> Answer {
+    @Sendable private static func download(_ url: URL) async -> Answer {
         guard let (data, response) = try? await URLSession.shared.data(from: url),
               let http = response as? HTTPURLResponse else { return .refused }
         if http.statusCode == 404 || http.statusCode == 410 { return .missing }

@@ -31,7 +31,7 @@ struct FootballView: View {
                     } footer: {
                         if let problem = schedule.problem {
                             Text("Refresh failed: \(problem)")
-                        } else if let date = schedule.fetchedAt {
+                        } else if let date = schedule.updatedAt {
                             Text("From liveonsat.com, steingmo.github.io/pl and your provider's TV guide, read \(date.formatted(date: .abbreviated, time: .shortened)). \(schedule.waitingNote ?? "")")
                         }
                     }

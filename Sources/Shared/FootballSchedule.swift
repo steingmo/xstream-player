@@ -20,6 +20,9 @@ final class FootballSchedule {
     private(set) var isLoading = false
     private(set) var problem: String?
     private(set) var fetchedAt: Date?
+    private var pagesReadAt: Date?
+    /// When anything on the page was last read.
+    var updatedAt: Date? { [fetchedAt, pagesReadAt].compactMap(\.self).max() }
     /// The competitions whose fixtures haven't been read yet, or are out of date.
     private(set) var waitingFor: [String] = []
 
@@ -73,7 +76,10 @@ final class FootballSchedule {
             await refresh(source, channels: channels, guide: guide, force: force)
         }
         while !Task.isCancelled {
-            if await FixtureStore.shared.update() { await pair(with: channels) }
+            if await FixtureStore.shared.update() {
+                await pair(with: channels)
+                if !Task.isCancelled { pagesReadAt = await FixtureStore.shared.updatedAt }
+            }
             await showWaiting()
             try? await Task.sleep(for: .seconds(60))
         }
