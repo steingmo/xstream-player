@@ -503,6 +503,12 @@ await MainActor.run {
     assert(prefs.follows(fixture) && !prefs.follows("Man City"))
     prefs.toggle("Man Utd")
     assert(!prefs.follows(fixture))
+    for (typed, listed) in [("Newcastle", "Newcastle United"), ("Tottenham Hotspur", "Spurs"), ("Brighton", "Brighton H.A.")] {
+        prefs.toggle(typed)
+        assert(prefs.follows(listed) && !prefs.follows("Leeds United"), listed)
+        prefs.toggle(listed)
+        assert(prefs.teams.isEmpty, listed)
+    }
     prefs.toggle("KI")
     prefs.country = "DK"
     let restored = FootballPreferences(defaults: defaults)
