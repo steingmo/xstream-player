@@ -3,14 +3,14 @@
   <channel>
     <title>Xstream</title>
     <item>
-      <title>Version 2.9.2</title>
-      <pubDate>Sat, 26 Dec 2026 18:29:34 +0000</pubDate>
-      <sparkle:version>44</sparkle:version>
-      <sparkle:shortVersionString>2.9.2</sparkle:shortVersionString>
+      <title>Version 2.10.0</title>
+      <pubDate>Sat, 26 Dec 2026 18:51:51 +0000</pubDate>
+      <sparkle:version>45</sparkle:version>
+      <sparkle:shortVersionString>2.10.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
       <enclosure
-        url="https://github.com/steingmo/xstream-player/releases/download/v2.9.2/Xstream.zip"
-        sparkle:edSignature="ct76YluaIVhC1wezCMuVP0rGBYXZm/KUcH8rNcQLJOGYVaDajsiaOupbw5e57DUdfMWdnPDyAFTAiLVjLFZTCQ==" length="36555185"
+        url="https://github.com/steingmo/xstream-player/releases/download/v2.10.0/Xstream.zip"
+        sparkle:edSignature="wrXS1bVBHiymYvhgReaw/+AwTBVILrVa/Zu24Oscm4D8k94RicxVVFBmElH6skqBQXQ9z7Ufb3AUeBcUG1UlBA==" length="36740262"
         type="application/octet-stream"/>
     </item>
   </channel>
