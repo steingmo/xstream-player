@@ -34,7 +34,7 @@ struct Channel: Identifiable, Hashable, Sendable, Codable {
     let group: String
     let logo: URL?
     let url: URL
-    /// Xtream live stream id — nil for VOD and for M3U entries, which have no EPG.
+    /// Xtream live stream id — nil for VOD and for M3U entries, which have no Xtream guide.
     var streamID: String? = nil
     /// Optional schedule or description text (e.g. XML portal `<epgdata>`).
     var notes: String? = nil
@@ -744,6 +744,7 @@ func splitEXTINF(_ s: String) -> (attrs: String, name: String) {
 func parseM3U(_ text: String, base: URL? = nil) -> [Channel] {
     var out: [Channel] = []
     var name = "", group = "", logo = ""
+    var guideID: String?
     for raw in text.split(whereSeparator: \.isNewline) {
         let line = raw.trimmingCharacters(in: .whitespaces)
         if line.hasPrefix("#EXTINF") {
@@ -756,11 +757,13 @@ func parseM3U(_ text: String, base: URL? = nil) -> [Channel] {
             }
             group = found["group-title"] ?? ""
             logo = found["tvg-logo"] ?? ""
+            guideID = found["tvg-id"]?.lowercased()
         } else if !line.isEmpty, !line.hasPrefix("#") {
             guard let url = URL(string: line, relativeTo: base) else { continue }
             out.append(Channel(id: "m3u-\(out.count)", name: name.isEmpty ? line : name,
                                group: group.isEmpty ? "Playlist" : group,
-                               logo: URL(string: logo), url: url.absoluteURL))
+                               logo: URL(string: logo), url: url.absoluteURL, epgID: guideID))
+            guideID = nil
             name = ""; group = ""; logo = ""
         }
     }
@@ -857,11 +860,20 @@ final class Guide {
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
     init() {
+        _ = ExtraGuide.shared  // Restore enabled country guides on launch.
         // Lives as long as the app does, so there is nothing to cancel.
         Task { while true { try? await Task.sleep(for: .seconds(60)); clock = Date() } }
     }
 
-    func programmes(_ channel: Channel) -> [Programme] { entries[channel.id]?.programmes ?? [] }
+    private(set) var sourceID: Source.ID?
+
+    func providerProgrammes(_ channel: Channel) -> [Programme] { entries[channel.id]?.programmes ?? [] }
+
+    func programmes(_ channel: Channel) -> [Programme] {
+        let primary = providerProgrammes(channel)
+        guard let sourceID, !channel.id.hasPrefix("vod-") else { return primary }
+        return ExtraGuide.shared.index.programmes(channel, source: sourceID, primary: primary, now: clock)
+    }
 
     func now(_ channel: Channel) -> Programme? {
         programmes(channel).first { clock >= $0.start && clock < $0.stop }
@@ -880,7 +892,8 @@ final class Guide {
         entries.removeValue(forKey: channel.id)
     }
 
-    func clear() {
+    func clear(source: Source.ID? = nil) {
+        sourceID = source
         entries = [:]
         inflight = []
     }
@@ -907,23 +920,24 @@ final class Guide {
     /// `debounce` lets rows that scroll straight past cancel before spending a request.
     /// `force` bypasses the cache for manual refreshes.
     func load(_ channel: Channel, from server: Server, debounce: Duration = .zero, force: Bool = false) async {
+        let originalSource = sourceID
         guard let streamID = channel.streamID, !inflight.contains(channel.id) else { return }
         if !force && !needsRefresh(channel) { return }
         if debounce > .zero {
             try? await Task.sleep(for: debounce)
             if Task.isCancelled { return }
         }
-        guard !inflight.contains(channel.id) else { return }
+        guard originalSource == sourceID, !inflight.contains(channel.id) else { return }
         if !force && !needsRefresh(channel) { return }
 
         inflight.insert(channel.id)
-        defer { inflight.remove(channel.id) }
+        defer { if originalSource == sourceID { inflight.remove(channel.id) } }
 
         await acquireSlot()
         defer { releaseSlot() }
         if Task.isCancelled { return }
 
-        if let programmes = try? await Xtream.epg(server, streamID: streamID) {
+        if let programmes = try? await Xtream.epg(server, streamID: streamID), originalSource == sourceID {
             entries[channel.id] = Entry(programmes: programmes, fetchedAt: Date())
         }
     }

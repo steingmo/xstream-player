@@ -158,6 +158,7 @@ struct ContentView: View {
     @State private var loadedSourceID: Source.ID?
     @AppStorage("defaultPlayer") private var defaultPlayer = PlaybackTarget.builtin
     /// The source in the add/edit sheet. New sources are not in `sources` until saved.
+    @State private var mappingChannel: Channel?
     @State private var editing: Source?
     @State private var importing = false
     @State private var playError: String?
@@ -593,6 +594,9 @@ struct ContentView: View {
         .contextMenu(forSelectionType: Channel.ID.self) { ids in
             if let id = ids.first, let c = index.byID[id] {
                 Button("Play in Xstream") { playInBuiltIn(c) }
+                if !c.id.hasPrefix("vod-") {
+                    Button("Match TV Guide…") { mappingChannel = c }
+                }
                 Button("Open in VLC") { playInVLC(c) }
                 Divider()
                 Button(isFavorite(c) ? "Remove from Favorites" : "Add to Favorites") {
@@ -744,6 +748,9 @@ struct ContentView: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
             guard let url = try? result.get() else { return }
             add(Source(name: url.lastPathComponent, kind: .m3u(path: url.path)))
+        }
+        .sheet(item: $mappingChannel) { channel in
+            if let selected { GuideMapping(channel: channel, source: selected) }
         }
         .sheet(item: $editing) { source in
             SourceEditor(source: source) { save($0) }
@@ -1486,7 +1493,7 @@ struct ContentView: View {
             searchGeneration += 1
         }
         error = nil
-        guide.clear()
+        guide.clear(source: selected)
         guard let source = currentSource else {
             allChannels = []; index = .empty; favoriteNames = []; favoriteChannels = []
             shown = []; playing = nil; accountInfo = nil

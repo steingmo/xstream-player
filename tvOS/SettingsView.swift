@@ -17,6 +17,9 @@ struct SettingsView: View {
             Form {
                 serverSection
                 backupSection
+                Section {
+                    NavigationLink("TV Guide") { GuideSettings() }
+                }
                 if let account = library.accountInfo { accountSection(account) }
 
                 Section {

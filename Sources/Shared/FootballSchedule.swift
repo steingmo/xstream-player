@@ -72,13 +72,15 @@ final class FootballSchedule {
             }
         }
         guard !channels.isEmpty else { return }
+        guideRevision = -1
         await pair(with: channels)
         if Task.isCancelled { return }
         if force || fetchedAt.map({ Date().timeIntervalSince($0) > Self.maxAge }) ?? true {
             await refresh(source, channels: channels, guide: guide, force: force)
         }
         while !Task.isCancelled {
-            if await FixtureStore.shared.update() {
+            let changed = await FixtureStore.shared.update()
+            if changed || guideRevision != ExtraGuide.shared.revision {
                 await pair(with: channels)
                 if !Task.isCancelled { pagesReadAt = await FixtureStore.shared.updatedAt }
             }
@@ -133,10 +135,23 @@ final class FootballSchedule {
         if !Task.isCancelled && names != waitingFor { waitingFor = names }
     }
 
+    @ObservationIgnored private var guideRevision = -1
+    @ObservationIgnored private var extraBroadcasts: [Broadcast] = []
+
     private func pair(with channels: [Channel]) async {
+        if let sourceID, guideRevision != ExtraGuide.shared.revision {
+            let revision = ExtraGuide.shared.revision
+            let index = ExtraGuide.shared.index
+            let extra = await Task.detached(priority: .utility) {
+                index.broadcasts(for: channels, source: sourceID)
+            }.value
+            guard !Task.isCancelled else { return }
+            extraBroadcasts = extra
+            guideRevision = revision
+        }
         let from = Date().addingTimeInterval(-3 * 3600), to = Date().addingTimeInterval(Self.window)
         let near = (await FixtureStore.shared.fixtures + fixtures).filter { $0.kickOff > from && $0.kickOff < to }
-        let result = await Self.pair(broadcasts, near, channels)
+        let result = await Self.pair(broadcasts + extraBroadcasts, near, channels)
         if !Task.isCancelled && result != matches { matches = result }
     }
 
@@ -154,7 +169,7 @@ final class FootballSchedule {
             for channel in asked { group.addTask { await guide.load(channel, from: server) } }
         }
         return asked.flatMap { channel in
-            guide.programmes(channel).compactMap {
+            guide.providerProgrammes(channel).compactMap {
                 FootballFinder.broadcast(channelKey: Broadcast.key(for: channel), start: $0.start, stop: $0.stop,
                                          title: $0.title, summary: $0.summary, categories: [channel.name])
             }

@@ -220,6 +220,9 @@ struct SettingsView: View {
             GeneralSettingsTab(updater: updater)
                 .tabItem { Label("General", systemImage: "gearshape") }
 
+            GuideSettings()
+                .tabItem { Label("TV Guide", systemImage: "calendar") }
+
             PlaybackSettingsTab()
                 .tabItem { Label("Playback", systemImage: "play.tv") }
 

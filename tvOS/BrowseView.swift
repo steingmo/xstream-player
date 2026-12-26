@@ -150,13 +150,20 @@ struct ChannelButton: View {
     @Environment(Library.self) private var library
     let channel: Channel
     let action: () -> Void
+    @State private var mapping = false
 
     var body: some View {
         Button(action: action) {
             ChannelLabel(channel: channel, guide: library.guide, server: library.currentServer,
                          isFavorite: library.isFavorite(channel))
         }
+        .sheet(isPresented: $mapping) {
+            if let source = library.selectedID { GuideMapping(channel: channel, source: source) }
+        }
         .contextMenu {
+            if !channel.id.hasPrefix("vod-") {
+                Button("Match TV Guide") { mapping = true }
+            }
             Button {
                 library.toggleFavorite(channel)
             } label: {

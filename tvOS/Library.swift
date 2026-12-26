@@ -142,7 +142,7 @@ final class Library {
             if Task.isCancelled { return }
         }
         loadError = nil
-        guide.clear()
+        guide.clear(source: selectedID)
         guard let source = currentSource else { return }
         let filter = source.filter ?? SourceFilter()
 

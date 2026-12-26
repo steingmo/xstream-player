@@ -494,6 +494,58 @@ for listings in [[otherListing, season[0]], [season[0], otherListing]] {
     }
 }
 
+// IPTV-EPG.org fallback: channel IDs, country boundaries, variants, gaps and manual mapping.
+assert(cs[0].epgID == "bbc1" && cs[1].epgID == nil)
+let extraXML = """
+<tv>
+  <channel id="TV3Plus.dk"><display-name>DK - TV3+</display-name></channel>
+  <channel id="TV3.dk"><display-name>DK - TV3</display-name></channel>
+  <programme start="20261226150000 +0000" stop="20261226170000 +0000" channel="TV3Plus.dk">
+    <title>Premier League: Arsenal v Chelsea</title><desc>Live &amp; direct</desc>
+  </programme>
+  <programme start="20261226170000 +0000" stop="20261226173000 +0000" channel="TV3Plus.dk"><title>News</title></programme>
+</tv>
+"""
+let danishGuide = try CountryGuide(data: Data(extraXML.utf8), country: "DK", fetched: kickOff, now: kickOff)
+let guideSource = UUID()
+var extraIndex = GuideIndex(countries: ["DK": danishGuide])
+let plus = live("plusDK", "DK | TV 3+ FHD", group: "Denmark")
+let unlabelled = parseM3U("#EXTM3U\n#EXTINF:-1 tvg-id=\"TV3Plus.dk\",My channel\nhttps://example.com/stream")[0]
+assert(extraIndex.station(unlabelled, source: guideSource)?.xmlID == "TV3Plus.dk")
+assert(extraIndex.station(plus, source: guideSource)?.xmlID == "TV3Plus.dk")
+assert(extraIndex.station(live("x", "SE: TV3+ HD"), source: guideSource) == nil)
+assert(extraIndex.station(live("y", "DK: TV3 HD"), source: guideSource)?.xmlID == "TV3.dk")
+let provider = Programme(id: "primary", title: "Provider", summary: "", start: kickOff, stop: kickOff+7200)
+assert(extraIndex.programmes(plus, source: guideSource, primary: [provider], now: kickOff).map(\.title) == ["Provider", "News"])
+assert(extraIndex.programmes(unlabelled, source: guideSource, primary: [], now: kickOff).first?.summary == "Live & direct")
+assert(extraIndex.broadcasts(for: [plus], source: guideSource).first?.channelKey == Broadcast.key(for: plus))
+let unknownStation = live("m", "Unknown")
+extraIndex.overrides[GuideIndex.key(unknownStation, guideSource)] = "DK:tv3plus.dk"
+assert(extraIndex.station(unknownStation, source: guideSource)?.xmlID == "TV3Plus.dk")
+assert(extraIndex.station(unknownStation, source: UUID()) == nil)
+assert((try? CountryGuide(data: Data("error".utf8), country: "DK", fetched: kickOff, now: kickOff)) == nil)
+let guideTemp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+defer { try? FileManager.default.removeItem(at: guideTemp) }
+if ProcessInfo.processInfo.environment["XSTREAM_TEST_LIVE_EPG"] == "1" {
+    let guide = try await GuideFiles.download("DK", to: guideTemp)
+    assert(guide.listings["dr1.dk"]?.isEmpty == false)
+    print("IPTV-EPG.org DK: \(guide.stations.count) stations, \(guide.listings.values.reduce(0) { $0 + $1.count }) programmes")
+} else {
+    let time = DateFormatter()
+    time.locale = Locale(identifier: "en_US_POSIX")
+    time.timeZone = .gmt
+    time.dateFormat = "yyyyMMddHHmmss"
+    let current = extraXML.replacingOccurrences(of: "20261226150000", with: time.string(from: Date() - 60))
+        .replacingOccurrences(of: "20261226170000", with: time.string(from: Date() + 3600))
+    _ = try GuideFiles.store(Data(current.utf8), country: "DK", at: guideTemp)
+}
+let beforeFailure = try Data(contentsOf: guideTemp)
+assert((try? GuideFiles.store(Data("<tv></tv>".utf8), country: "DK", at: guideTemp)) == nil)
+let afterFailure = try Data(contentsOf: guideTemp)
+assert(beforeFailure == afterFailure)
+let restoredGuide = await GuideFiles.cached("DK", at: guideTemp)
+assert(restoredGuide?.listings.isEmpty == false)
+
 // Apple TV: another entry of a channel that froze.
 let sameNames = [live("a", "UK: SKY SPORTS NEWS FHD"), live("b", "UK| Sky Sports News ᴴᴰ", group: "UK| SPORTS HD"),
                  live("c", "UK: Sky Sports News 4K HEVC"), live("d", "UK: Sky Sports News SD", group: "UK| BACKUP"),

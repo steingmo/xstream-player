@@ -182,6 +182,8 @@ struct ChannelMatcher {
         "PRIMEVIDEO", "ARENASPORT", "ARENAPREMIUM", "SETANTASPORT", "BEINSPORT", "TV",
     ]
 
+    static func region(_ word: String) -> String? { countries[word] }
+
     static let regions = Set(countries.values).sorted()
 
     private static let countries: [String: String] = {

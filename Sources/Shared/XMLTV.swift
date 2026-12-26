@@ -15,6 +15,23 @@ enum XMLTV {
         let isRepeat: Bool
     }
 
+    static func channels(_ data: Data) -> [(id: String, name: String)] {
+        data.withUnsafeBytes { raw in
+            let bytes = Bytes(raw: raw)
+            let open = Array("<channel ".utf8), close = Array("</channel>".utf8)
+            var result: [(String, String)] = []
+            var position = 0
+            while let start = bytes.find(open, in: position..<raw.count),
+                  let end = bytes.find(close, in: start..<raw.count) {
+                position = end + close.count
+                guard let id = bytes.attribute(" id=", in: start..<end), !id.isEmpty else { continue }
+                let name = bytes.texts("display-name", in: start..<end, limit: 1).first ?? id
+                result.append((id, name))
+            }
+            return result
+        }
+    }
+
     /// Calls `body` for each programme of at least `minimum` seconds that is on between the two dates.
     static func scan(_ data: Data, from: Date, to: Date, minimum: TimeInterval, _ body: (Item) -> Void) {
         data.withUnsafeBytes { raw in

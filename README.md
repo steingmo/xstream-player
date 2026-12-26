@@ -6,7 +6,7 @@ handoff to VLC whenever you want it.
 
 - **Xtream portals** — add a server with host, username, and password; live
   channels and the VOD catalogue load with their categories
-- **M3U playlists** — open any `.m3u`/`.m3u8` file, with `group-title` and
+- **M3U playlists** — open any `.m3u`/`.m3u8` file, with `tvg-id`, `group-title` and
   `tvg-logo` honoured
 - **Favorites** — star any channel (right-click) and filter the list to just those
 - **EPG** — the current programme under every channel in the list, plus now/next
@@ -35,6 +35,22 @@ handoff to VLC whenever you want it.
 - **Updates itself** — Sparkle checks the appcast and installs new versions in
   place; also available on demand from *Xstream ▸ Check for Updates…*
 - Real error messages when a stream fails, not a black rectangle
+
+## Optional TV guide on Mac and Apple TV
+
+In **Settings → TV Guide**, select countries to fill gaps in the provider’s schedule
+from [IPTV-EPG.org](https://iptv-epg.org/guides). No countries are enabled by default.
+Each device downloads the selected country files, stores a local copy and refreshes
+them every six hours while running. **Refresh Now** forces an update. Large countries
+can require substantial bandwidth and storage. If an update fails, the last usable
+file remains available while it still covers upcoming programmes.
+
+Xstream and Zaplivo match a channel by XMLTV ID (including M3U `tvg-id`) or by
+name and country. For a missing or incorrect match, right-click the channel on Mac
+or hold Select on Apple TV, choose **Match TV Guide** and search by name or ID.
+**Reset to Automatic** removes that source’s manual assignment. The provider’s
+programmes retain priority. The Football page also looks for matches in the
+additional guides. Channels from fixture sites still appear without guide data.
 
 ## Install
 
