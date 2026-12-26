@@ -168,7 +168,9 @@ struct ChannelMatcher {
     }
 
     private static func plain(_ name: String) -> [Substring] {
-        BackupChannel.plain(FootballFinder.fold(name)).filter { $0 != "HDR" }
+        // Preserve broadcaster names such as TV3+ and Canal+ before tokenization.
+        let label = name.replacingOccurrences(of: "+", with: " PLUS ")
+        return BackupChannel.plain(FootballFinder.fold(label)).filter { $0 != "HDR" }
     }
 
     private static func key(_ words: [Substring]) -> String {

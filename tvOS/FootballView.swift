@@ -42,7 +42,7 @@ struct FootballView: View {
                 }
                 .roomForFocus()
                 .overlay { if sections.isEmpty { emptyState } }
-                .navigationDestination(for: Match.self) { MatchChannels(match: $0) }
+                .navigationDestination(for: Match.self) { MatchChannels(matchID: $0.id) }
             }
         }
         .alert("Match Reminder", isPresented: Binding(get: { prefs.problem != nil }, set: { if !$0 { prefs.problem = nil } })) {
@@ -124,12 +124,21 @@ private struct MatchLabel: View {
 /// The channels that show one match. In the player, up and down step through the same list.
 private struct MatchChannels: View {
     @Environment(Library.self) private var library
-    let match: Match
+    let matchID: Match.ID
 
     var body: some View {
+        // Fixture pages arrive in batches while the detail screen is open.
+        if let match = library.football.matches.first(where: { $0.id == matchID }) {
+            channelList(match)
+        } else {
+            ContentUnavailableView("Match Unavailable", systemImage: "soccerball")
+        }
+    }
+
+    private func channelList(_ match: Match) -> some View {
         let prefs = library.football.preferences
         let ranked = prefs.ranked(match, at: library.guide.clock, favorite: library.isFavorite)
-        List {
+        return List {
             Section(match.name) {
                 if let first = ranked.channels.first {
                     Button { library.watch(first, from: ranked.channels) } label: {

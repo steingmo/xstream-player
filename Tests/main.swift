@@ -476,6 +476,24 @@ let withFixtures = FootballFinder.matches(
 assert(withFixtures.count == 1 && withFixtures[0].start == kickOff && withFixtures[0].name == "Man Utd – Nott'm Forest")
 assert(Set(withFixtures[0].channels.map(\.id)) == ["live-1", "live-2"], "\(withFixtures[0].channels)")
 
+// Both fixture sites can contribute different channels even without a single guide entry.
+let otherListing = Fixture(home: "Manchester United", away: "Nottingham Forest", competition: "Premier League",
+                           kickOff: kickOff, channels: ["TV3+ Dansk HD", "Sky Sports Main Event HD"])
+let noGuide = ["4K", "FHD", "HD", "SD"].map { quality in
+    Channel(id: "m3u-\(quality)", name: "UK | Sky Sports Premier League \(quality)", group: "Sports",
+            logo: nil, url: URL(string: "https://example.org/\(quality)")!)
+} + [live("plus", "DK: TV3+ SD"), live("normal", "DK: TV3 HD"), live("sky", "UK: Sky Sports Main Event HD"),
+     live("other", "SE: TV3+ HD"),
+     Channel(id: "vod-film", name: "Sky Sports Premier League", group: "Movies", logo: nil, url: URL(string: "https://example.org/movie")!)]
+for listings in [[otherListing, season[0]], [season[0], otherListing]] {
+    for guide in [[], [on("unrelated", "Manchester United – Nottingham Forest", after: 0)]] {
+        let result = FootballFinder.matches(guide, fixtures: listings, channels: noGuide)
+        assert(result.count == 1)
+        let ids = result[0].channels.map(\.id)
+        assert(ids.count == 6 && Set(ids) == ["m3u-4K", "m3u-FHD", "m3u-HD", "m3u-SD", "live-plus", "live-sky"], "\(ids)")
+    }
+}
+
 // Apple TV: another entry of a channel that froze.
 let sameNames = [live("a", "UK: SKY SPORTS NEWS FHD"), live("b", "UK| Sky Sports News ᴴᴰ", group: "UK| SPORTS HD"),
                  live("c", "UK: Sky Sports News 4K HEVC"), live("d", "UK: Sky Sports News SD", group: "UK| BACKUP"),

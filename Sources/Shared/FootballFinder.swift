@@ -270,8 +270,9 @@ enum FootballFinder {
             if let i = drafts.firstIndex(where: {
                 abs($0.start!.timeIntervalSince(fixture.kickOff)) <= 45 * 60 && $0.isSameMatch(as: draft)
             }) {
-                // The first list is the exact one; a later one only fills a gap.
-                if drafts[i].channels.isEmpty { drafts[i].channels = draft.channels }
+                // Each site can list different broadcasters. Keep every quality, even
+                // without guide data. ordered(_:) removes repeated channel IDs.
+                drafts[i].channels += draft.channels
             } else {
                 drafts.append(draft)
             }
