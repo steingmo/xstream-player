@@ -862,12 +862,59 @@ final class Guide {
     init() {
         _ = ExtraGuide.shared  // Restore enabled country guides on launch.
         // Lives as long as the app does, so there is nothing to cancel.
-        Task { while true { try? await Task.sleep(for: .seconds(60)); clock = Date() } }
+        Task {
+            while true {
+                try? await Task.sleep(for: .seconds(60))
+                clock = Date()
+                if clock >= portalDue { refreshPortal() }
+            }
+        }
+    }
+
+    // MARK: Portal schedule
+
+    @ObservationIgnored private var portal: XMLPortalServer?
+    @ObservationIgnored private var portalDue = Date.distantFuture
+    @ObservationIgnored private var portalTask: Task<Void, Never>?
+    private var portalSchedule: PortalSchedule?
+    var portalBroadcasts: [Broadcast] { portalSchedule?.broadcasts ?? [] }
+    /// Goes up when a new schedule has been read.
+    private(set) var portalRevision = 0
+
+    /// Reads the events page of a portal that has one, now and every half hour.
+    func follow(_ server: XMLPortalServer) {
+        guard PortalSchedule.url(for: server) != nil else { return }
+        portal = server
+        refreshPortal()
+    }
+
+    /// Returns when a schedule that is being read has arrived.
+    func portalScheduleLoaded() async { await portalTask?.value }
+
+    private func refreshPortal() {
+        guard let portal else { return }
+        portalDue = Date().addingTimeInterval(30 * 60)
+        portalTask?.cancel()
+        portalTask = Task {
+            let fresh = try? await XMLPortal.schedule(portal)
+            guard !Task.isCancelled else { return }
+            guard let fresh, !fresh.isEmpty else {   // keep the last one, and ask again sooner
+                portalDue = Date().addingTimeInterval(5 * 60)
+                return
+            }
+            portalSchedule = portalSchedule.map { fresh.keeping($0, at: Date()) } ?? fresh
+            portalRevision += 1
+        }
     }
 
     private(set) var sourceID: Source.ID?
 
-    func providerProgrammes(_ channel: Channel) -> [Programme] { entries[channel.id]?.programmes ?? [] }
+    func providerProgrammes(_ channel: Channel) -> [Programme] {
+        if let portalSchedule, let code = channel.epgID {
+            return portalSchedule.programmes[code]?.filter { $0.stop > clock } ?? []
+        }
+        return entries[channel.id]?.programmes ?? []
+    }
 
     func programmes(_ channel: Channel) -> [Programme] {
         let primary = providerProgrammes(channel)
@@ -896,6 +943,11 @@ final class Guide {
         sourceID = source
         entries = [:]
         inflight = []
+        portalTask?.cancel()
+        portalTask = nil
+        portal = nil
+        portalDue = .distantFuture
+        portalSchedule = nil
     }
 
     private func acquireSlot() async {
@@ -1451,6 +1503,21 @@ enum XMLPortal {
         return all
     }
 
+    /// The portal's events page, read with the same login as its channels.
+    static func schedule(_ server: XMLPortalServer) async throws -> PortalSchedule {
+        guard let url = PortalSchedule.url(for: server) else { throw PortalError.invalidURL }
+        func page(_ cookie: String) async throws -> String {
+            String(decoding: try await request(url, cookie: cookie, referer: loginURL(server)).0, as: UTF8.self)
+        }
+        if let cached = await XMLPortalSessionStore.shared.cookie(for: server) {
+            let html = try await page(cached)
+            if !PortalSchedule.isLoginPage(html) { return PortalSchedule(html: html) }
+        }
+        let html = try await page(try await login(server))
+        guard !PortalSchedule.isLoginPage(html) else { throw PortalError.loginFailed }
+        return PortalSchedule(html: html)
+    }
+
     static func categories(_ server: XMLPortalServer) async throws -> [String] {
         try await channels(server).map(\.group)
     }
@@ -1522,6 +1589,7 @@ enum XMLPortal {
         let ns = xml as NSString
         let matches = itemRegex.matches(in: xml, range: NSRange(location: 0, length: ns.length))
         var channels: [Channel] = []
+        var codes = Set<String>()
         for (idx, m) in matches.enumerated() {
             let body = ns.substring(with: m.range(at: 1))
             let title = decodeXMLEntities(firstTag("title", in: body) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1541,6 +1609,15 @@ enum XMLPortal {
             }
             guard !links.isEmpty else { continue }
 
+            // The code the portal's schedule uses. Where the list gives two channels the same one,
+            // the stream's own name tells them apart: ".../ssf1hd/playlist.m3u8".
+            var code = firstTag("channel", in: body).map { PortalSchedule.code(decodeXMLEntities($0)) }
+            if code?.isEmpty == true { code = nil }
+            if let taken = code, !codes.insert(taken).inserted {
+                let stream = URL(string: links[0])?.deletingLastPathComponent().lastPathComponent.lowercased() ?? ""
+                code = stream.hasSuffix("hd") ? String(stream.dropLast(2)) : stream
+            }
+
             let thumbStr = firstTag("thumbnail", in: body)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let logo = thumbStr.isEmpty ? nil : URL(string: thumbStr)
             let rawEpg = firstTag("epgdata", in: body).map(decodeXMLEntities)?
@@ -1559,7 +1636,8 @@ enum XMLPortal {
                         logo: logo,
                         url: url,
                         streamID: nil,
-                        notes: notes
+                        notes: notes,
+                        epgID: code
                     ))
                 }
             } else if let url = URL(string: links[0]) {
@@ -1570,7 +1648,8 @@ enum XMLPortal {
                     logo: logo,
                     url: url,
                     streamID: nil,
-                    notes: notes
+                    notes: notes,
+                    epgID: code
                 ))
             }
         }
@@ -1592,7 +1671,7 @@ enum XMLPortal {
         }
     }
 
-    private static func decodeXMLEntities(_ s: String) -> String {
+    static func decodeXMLEntities(_ s: String) -> String {
         s.replacingOccurrences(of: "&amp;", with: "&")
             .replacingOccurrences(of: "&lt;", with: "<")
             .replacingOccurrences(of: "&gt;", with: ">")

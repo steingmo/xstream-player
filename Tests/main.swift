@@ -261,6 +261,44 @@ assert(xmlCh[1].name == "1) Match 2" && xmlCh[2].name == "2) Match 2")
 let signed = XMLPortal.signedURL(xmlCh[0].url, hash: "abc123")
 assert(signed.absoluteString == "https://edge.example.com/live/m1.m3u8?wmsAuthSign=abc123")
 
+// gonna.mobi's schedule page: British time, codes from the channel list, no end times.
+let codesXML = """
+<items><item><title>Sky Sports Action</title><link>https://e.example.com/live/ssacthd/playlist.m3u8</link><channel>SSACT HD</channel></item>
+<item><title>Sky Sports F1</title><link>https://e.example.com/live/ssf1hd/playlist.m3u8</link><channel>SSACT HD</channel></item>
+<item><title>Sky Sports Main Event</title><link>https://e.example.com/live/ssmainhd/playlist.m3u8</link><channel>SSMAIN HD</channel></item></items>
+"""
+let coded = XMLPortal.parseXMLItems(codesXML, group: "Main")
+assert(coded.map(\.epgID) == ["ssact", "ssf1", "ssmain"])
+assert(xmlCh.allSatisfy { $0.epgID == nil })
+
+let scheduleHTML = """
+<h2><font>Trials</font></h2><h2><span style="x" open="" sans";"=""><b>Friday 1st January</b></span></h2>\r
+<br>\r
+<h4><span>12:00 Hearts vs. Hibernian * - SPFL - <a href="/live-tv/ssmain.html">SSMAIN</a> / <a href="/live-tv/epl1.html">EPL1</a></span></h4>
+<h4>13:15 Man Utd vs. Brighton &amp; Hove Albion * - EPL Week 20 - <a>SSMAIN</a></h4><br>
+<h4>18:00 New York Jets vs. New England Patriots * - NFL - <a>SSACT</a></h4>
+<h4>23:30 India vs. Sri Lanka * - Cricket - <a>SSF1</a></h4>
+<h4>01:15 Replay Night - RACUK</h4>
+<h4>Note: Events marked with an asterisk may start with a delay - or not</h4>
+<h2>Saturday 2nd January</h2><h4>15:00 World Championship - Darts - SSMAIN</h4>
+"""
+let utc = ISO8601DateFormatter()
+let eventsPage = PortalSchedule(html: scheduleHTML, now: utc.date(from: "2026-12-31T23:00:00Z")!)
+let ssmain = eventsPage.programmes["ssmain"]!
+assert(ssmain.map(\.title) == ["Hearts vs. Hibernian", "Man Utd vs. Brighton & Hove Albion", "World Championship"])
+assert(ssmain[0].start == utc.date(from: "2027-01-01T12:00:00Z")! && ssmain[0].stop == ssmain[1].start)
+assert(eventsPage.programmes["epl1"]![0].stop == utc.date(from: "2027-01-01T14:00:00Z")!)
+assert(ssmain[2].start == utc.date(from: "2027-01-02T15:00:00Z")!)
+assert(eventsPage.programmes["ractv"]![0].start == utc.date(from: "2027-01-02T01:15:00Z")!)   // past midnight
+assert(Set(eventsPage.broadcasts.map(\.name)) == ["Hearts – Hibernian", "Man Utd – Brighton & Hove Albion"])   // no NFL, no cricket
+let summer = PortalSchedule(html: "<h2>Saturday 14th August</h2><h4>15:00 A vs. B - EPL - EPL1</h4>", now: utc.date(from: "2027-08-14T08:00:00Z")!)
+assert(summer.programmes["epl1"]![0].start == utc.date(from: "2027-08-14T14:00:00Z")!)
+let nextDay = PortalSchedule(html: "<h2>Saturday 2nd January</h2><h4>15:00 X vs. Y - EPL - EPL2</h4>", now: utc.date(from: "2027-01-02T01:00:00Z")!)
+assert(nextDay.keeping(eventsPage, at: utc.date(from: "2027-01-02T01:00:00Z")!).programmes["ssf1"]!.count == 1)
+assert(PortalSchedule.isLoginPage("<title>Please login</title>") && !PortalSchedule.isLoginPage(scheduleHTML))
+assert(PortalSchedule.url(for: XMLPortalServer(baseURL: "https://gonna.mobi/")) != nil)
+assert(PortalSchedule.url(for: XMLPortalServer(baseURL: "https://gonna.mobi.example.com")) == nil)
+
 // iCloud Drive SyncBundle merge & credential preservation.
 let s1 = Source(name: "Portal A", kind: .xtream(Server(host: "http://a.example.com", username: "u1", password: "secret1")))
 let s2 = Source(name: "Portal B", kind: .xtream(Server(host: "http://b.example.com", username: "u2", password: "secret2")))

@@ -9,7 +9,7 @@ if [ "$1" = "test" ]; then
   mkdir -p build
   swiftc -target "$(uname -m)-apple-macos14.0" -o build/tests Sources/Shared/Xtream.swift Sources/CloudSync.swift \
     tvOS/ServerBackup.swift tvOS/WebRequest.swift tvOS/RefreshRate.swift \
-    Sources/Shared/ExtraGuide.swift Sources/Shared/XMLTV.swift Sources/Shared/FootballFinder.swift Sources/Shared/FootballFixtures.swift \
+    Sources/Shared/PortalSchedule.swift Sources/Shared/ExtraGuide.swift Sources/Shared/XMLTV.swift Sources/Shared/FootballFinder.swift Sources/Shared/FootballFixtures.swift \
     Sources/Shared/FootballPreferences.swift Sources/Shared/BackupChannel.swift Sources/Shared/FixtureStore.swift Tests/main.swift
   exec ./build/tests
 fi

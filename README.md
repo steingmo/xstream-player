@@ -36,6 +36,12 @@ handoff to VLC whenever you want it.
   place; also available on demand from *Xstream ▸ Check for Updates…*
 - Real error messages when a stream fails, not a black rectangle
 
+## gonna.mobi schedule
+
+An XML portal at gonna.mobi gets its TV guide from the site's schedule page, read with the same
+login as the channels and refreshed every half hour. The page has no end times, so programmes end
+after the usual length of the sport or when the channel's next event starts.
+
 ## Optional TV guide on Mac and Apple TV
 
 In **Settings → TV Guide**, select countries to fill gaps in the provider’s schedule
@@ -135,7 +141,7 @@ in a film, select shows the controls, back closes them.
 The *Football* page lists the matches that are on now and in the next two days, each with the
 channels in your list that show it. Fixtures come from [liveonsat.com](https://liveonsat.com),
 which names the channels of every country, and [steingmo.github.io/pl](https://steingmo.github.io/pl/).
-Matches found in an Xtream portal's own guide are added to them. Both sites are read at most
+Matches found in an Xtream portal's own guide, or on gonna.mobi's schedule page, are added to them. Both sites are read at most
 every six hours, and only when the page is open.
 
 On both platforms, open a match to follow teams or set a reminder for the listed

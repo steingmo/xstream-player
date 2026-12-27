@@ -167,6 +167,7 @@ final class Library {
                 accountInfo = await account
             case .xmlPortal(let portal):
                 fresh = try await XMLPortal.channels(portal)
+                if !Task.isCancelled { guide.follow(portal) }
             case .m3u(let path):
                 fresh = try await loadM3U(path: path)
             }

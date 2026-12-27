@@ -63,6 +63,7 @@ final class FootballSchedule {
     /// the last one is old or `force` is set.
     func update(source: Source?, channels: [Channel], guide: Guide, force: Bool = false) async {
         guard let source else { return }
+        self.guide = guide
         if sourceID != source.id {
             sourceID = source.id
             broadcasts = []
@@ -80,13 +81,16 @@ final class FootballSchedule {
         guard !channels.isEmpty else { return }
         guideRevision = -1
         await pair(with: channels)
+        await guide.portalScheduleLoaded()
+        if Task.isCancelled { return }
+        if portalRevision != guide.portalRevision { await pair(with: channels) }
         if Task.isCancelled { return }
         if force || fetchedAt.map({ Date().timeIntervalSince($0) > Self.maxAge }) ?? true {
             await refresh(source, channels: channels, guide: guide, force: force)
         }
         while !Task.isCancelled {
             let changed = await FixtureStore.shared.update()
-            if changed || guideRevision != ExtraGuide.shared.revision {
+            if changed || guideRevision != ExtraGuide.shared.revision || portalRevision != guide.portalRevision {
                 await pair(with: channels)
                 if !Task.isCancelled { pagesReadAt = await FixtureStore.shared.updatedAt }
             }
@@ -127,7 +131,7 @@ final class FootballSchedule {
                 if !asked.isEmpty { broadcasts = asked }
                 if !hasFixtures && asked.isEmpty { problem = error.localizedDescription }
             }
-        } else if !hasFixtures {
+        } else if !hasFixtures && guide.portalBroadcasts.isEmpty {
             problem = "Couldn't reach the fixture lists."
         }
         await pair(with: channels)
@@ -142,6 +146,8 @@ final class FootballSchedule {
     }
 
     @ObservationIgnored private var guideRevision = -1
+    @ObservationIgnored private var guide: Guide?
+    @ObservationIgnored private var portalRevision = 0
     @ObservationIgnored private var extraBroadcasts: [Broadcast] = []
 
     private func pair(with channels: [Channel]) async {
@@ -157,7 +163,8 @@ final class FootballSchedule {
         }
         let from = Date().addingTimeInterval(-3 * 3600), to = Date().addingTimeInterval(Self.window)
         let near = (await FixtureStore.shared.fixtures + fixtures).filter { $0.kickOff > from && $0.kickOff < to }
-        let result = await Self.pair(broadcasts + extraBroadcasts, near, channels)
+        portalRevision = guide?.portalRevision ?? 0
+        let result = await Self.pair(broadcasts + extraBroadcasts + (guide?.portalBroadcasts ?? []), near, channels)
         if !Task.isCancelled && result != matches { matches = result }
     }
 
