@@ -4,11 +4,14 @@ import SwiftUI
 struct BrowseView: View {
     @Environment(Library.self) private var library
     @State private var highlight = Highlight()
+    @FocusState private var focusedChannel: Channel.ID?
+    @State private var returnID: Channel.ID?
+    @AppStorage("didShowChannelFavoritesTip") private var didShowFavoritesTip = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 40) {
             sidebar
-                .frame(width: 430)
+                .frame(width: focusedChannel == nil && returnID == nil ? 430 : 310)
                 .focusSection()
             channelList
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -17,7 +20,11 @@ struct BrowseView: View {
                 .frame(width: 460)
         }
         .clipShape(BelowTabBar())
-        .onChange(of: library.selectedID) { highlight.channel = nil }
+        .onChange(of: library.selectedID) {
+            highlight.channel = nil
+            returnID = nil
+        }
+        .onChange(of: library.group) { returnID = nil }
     }
 
     private var sidebar: some View {
@@ -78,11 +85,52 @@ struct BrowseView: View {
         if channels.isEmpty {
             emptyState
         } else {
-            List(channels) { channel in
-                BrowseRow(channel: channel, highlight: highlight) { library.watch(channel, from: channels) }
+            ScrollViewReader { proxy in
+                List(channels) { channel in
+                    ChannelButton(channel: channel) {
+                        returnID = channel.id
+                        library.watch(channel, from: channels)
+                    }
+                    .focused($focusedChannel, equals: channel.id)
+                    .task(id: focusedChannel == channel.id) {
+                        guard focusedChannel == channel.id else { return }
+                        try? await Task.sleep(for: .milliseconds(120))
+                        if !Task.isCancelled { highlight.channel = channel }
+                    }
+                }
+                .roomForFocus()
+                .id(library.group)   // a new category starts at the top
+                .task(id: library.watching == nil) {
+                    guard library.watching == nil, let original = returnID else { return }
+                    // Follow remote channel changes, retaining the original if the new row is gone.
+                    let target = library.zapID ?? original
+                    guard let row = channels.first(where: { $0.id == target })
+                            ?? channels.first(where: { $0.id == original }) else {
+                        returnID = nil
+                        return
+                    }
+                    // No anchor: preserve the current offset if the row is still visible.
+                    proxy.scrollTo(row.id)
+                    try? await Task.sleep(for: .milliseconds(100))
+                    guard !Task.isCancelled, returnID == original else { return }
+                    focusedChannel = row.id
+                    highlight.channel = row
+                    returnID = nil
+                }
             }
-            .roomForFocus()
-            .id(library.group)   // a new category starts at the top
+            .overlay(alignment: .bottom) {
+                if !didShowFavoritesTip, focusedChannel != nil, library.loadError == nil {
+                    Text("Hold the center button to change favorites.")
+                        .font(.caption)
+                        .padding()
+                        .background(.regularMaterial, in: Capsule())
+                        .allowsHitTesting(false)
+                        .task {
+                            try? await Task.sleep(for: .seconds(7))
+                            if !Task.isCancelled { didShowFavoritesTip = true }
+                        }
+                }
+            }
             .overlay(alignment: .bottom) {
                 if let error = library.loadError {
                     Text("Showing the saved list. Refresh failed: \(error)")
@@ -120,28 +168,25 @@ struct BrowseView: View {
     }
 }
 
-/// The channel the remote is resting on. Only the guide panel reads it, so moving through a
-/// list of thousands redraws the panel and never the list.
+/// Only the guide panel observes the channel after focus settles.
 @MainActor
 @Observable
 private final class Highlight {
     var channel: Channel?
 }
 
-private struct BrowseRow: View {
-    let channel: Channel
-    let highlight: Highlight
-    let action: () -> Void
-    @FocusState private var isFocused: Bool
+private struct ChannelCardStyle: ButtonStyle {
+    @Environment(\.isFocused) private var focused
 
-    var body: some View {
-        ChannelButton(channel: channel, action: action)
-            .focused($isFocused)
-            .task(id: isFocused) {
-                guard isFocused else { return }
-                try? await Task.sleep(for: .milliseconds(120))   // skip rows passed on the way
-                if !Task.isCancelled { highlight.channel = channel }
-            }
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16)
+        configuration.label
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(.primary.opacity(focused ? 0.16 : 0.05), in: shape)
+            .overlay(shape.strokeBorder(.white, lineWidth: focused ? 4 : 0))
+            .scaleEffect(configuration.isPressed ? 0.98 : (focused ? 1.03 : 1))
+            .animation(.easeOut(duration: 0.15), value: focused)
     }
 }
 
@@ -157,6 +202,7 @@ struct ChannelButton: View {
             ChannelLabel(channel: channel, guide: library.guide, server: library.currentServer,
                          isFavorite: library.isFavorite(channel))
         }
+        .buttonStyle(ChannelCardStyle())
         .sheet(isPresented: $mapping) {
             if let source = library.selectedID { GuideMapping(channel: channel, source: source) }
         }
@@ -184,6 +230,7 @@ struct ChannelButton: View {
 
 /// Reads the guide itself so an EPG reply redraws one row, not the whole list.
 struct ChannelLabel: View {
+    @Environment(Library.self) private var library
     let channel: Channel
     let guide: Guide
     let server: Server?
@@ -191,28 +238,42 @@ struct ChannelLabel: View {
 
     var body: some View {
         let now = guide.now(channel)
-        HStack(spacing: 24) {
+        let next = guide.programmes(channel).first { $0.start > guide.clock }
+        HStack(spacing: 18) {
             LogoImage(url: channel.logo, width: 96, height: 60)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 12) {
                     Text(channel.name).lineLimit(1)
+                    if isFavorite {
+                        Image(systemName: "star.fill").font(.caption).foregroundStyle(.yellow)
+                            .accessibilityLabel("Favorite")
+                    }
                     if let quality = channel.quality, !channel.nameShows(quality) {
                         Text(quality.rawValue)
                             .font(.caption2).bold()
                             .foregroundStyle(.secondary)
                     }
                 }
+                if now != nil || next != nil {
+                    HStack(spacing: 12) {
+                        if let now { Text(now.title).lineLimit(1) }
+                        Spacer(minLength: 0)
+                        if let next {
+                            Text("Next \(next.start, style: .time)").fixedSize()
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
                 if let now {
-                    Text(now.title)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
                     ProgrammeBar(programme: now, date: guide.clock)
                 }
             }
             Spacer(minLength: 0)
-            if isFavorite {
-                Image(systemName: "star.fill").font(.caption).foregroundStyle(.yellow)
+            if library.watching?.id == channel.id {
+                Image(systemName: "waveform.circle.fill")
+                    .foregroundStyle(.green)
+                    .accessibilityLabel("Now playing")
             }
         }
         .task(id: "\(channel.id)|\(guide.needsRefresh(channel))") {

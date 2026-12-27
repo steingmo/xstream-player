@@ -13,9 +13,7 @@ struct FootballOptions: View {
                 Button("Done") { dismiss() }
             }
             Form {
-                #if os(tvOS)
-                TeamSelection(preferences: preferences)
-                #else
+                #if os(macOS)
                 Section("My Teams") {
                     HStack {
                         TextField("Team name", text: $team).onSubmit(add)
@@ -75,30 +73,39 @@ struct FootballOptions: View {
 #if os(tvOS)
 private struct TeamSelection: View {
     let preferences: FootballPreferences
+    @Environment(Library.self) private var library
     @State private var query = ""
 
     var body: some View {
         Section("My Teams") {
             // Give the keyboard its own focusable row, independent of the follow button.
-            TextField("Enter a team name", text: $query)
+            TextField("Search teams", text: $query)
                 .font(.body)
                 .autocorrectionDisabled()
             let name = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !TeamNames.words(name).isEmpty {
-                if preferences.follows(name) {
-                    Label("Already following \(name)", systemImage: "star.fill")
-                } else {
-                    Button {
-                        preferences.toggle(name)
-                        query = ""
-                    } label: {
-                        Label("Follow \(name)", systemImage: "star")
-                    }
-                }
+            let names = Set(library.football.matches.flatMap(\.teams)).union(preferences.teams)
+            let results = names.filter { name.isEmpty || $0.localizedStandardContains(name) }
+                .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            if !name.isEmpty {
+                Button("Clear Search") { query = "" }
             }
-            ForEach(preferences.teams, id: \.self) { name in
+            if results.isEmpty {
+                Text(name.isEmpty ? "Search by name to add a team." : "No teams found.")
+            }
+            ForEach(results, id: \.self) { name in
+                let followed = preferences.follows(name)
                 Button { preferences.toggle(name) } label: {
-                    Label("Unfollow \(name)", systemImage: "star.slash")
+                    Label(name, systemImage: followed ? "star.fill" : "star")
+                }
+                .accessibilityLabel(followed ? "Unfollow \(name)" : "Follow \(name)")
+            }
+            if !TeamNames.words(name).isEmpty && !preferences.follows(name)
+                && !results.contains(where: { $0.localizedCaseInsensitiveCompare(name) == .orderedSame }) {
+                Button {
+                    preferences.toggle(name)
+                    query = ""
+                } label: {
+                    Label("Add “\(name)” Anyway", systemImage: "plus")
                 }
             }
         }
@@ -111,9 +118,6 @@ struct TeamPicker: View {
 
     var body: some View {
         let prefs = schedule.preferences
-        let names = Set(schedule.matches.flatMap(\.teams)).sorted {
-            $0.localizedStandardCompare($1) == .orderedAscending
-        }
         VStack {
             HStack {
                 Text("Manage Teams").font(.title2.bold())
@@ -122,17 +126,6 @@ struct TeamPicker: View {
             }
             List {
                 TeamSelection(preferences: prefs)
-                if !names.isEmpty {
-                    Section("Teams in the match list") {
-                        ForEach(names, id: \.self) { name in
-                            let followed = prefs.follows(name)
-                            Button { prefs.toggle(name) } label: {
-                                Label(name, systemImage: followed ? "star.fill" : "star")
-                            }
-                            .accessibilityLabel(followed ? "Unfollow \(name)" : "Follow \(name)")
-                        }
-                    }
-                }
             }
             .roomForFocus()
         }
@@ -198,12 +191,19 @@ struct FootballToolbar: View {
 
     var body: some View {
         HStack {
+            #if os(tvOS)
+            Button { prefs.onlyMine.toggle() } label: {
+                Label("My Teams", systemImage: prefs.onlyMine ? "checkmark.circle.fill" : "circle")
+            }
+            .accessibilityValue(prefs.onlyMine ? "On" : "Off")
+            #else
             Picker("Matches", selection: $prefs.onlyMine) {
                 Text("All").tag(false)
                 Text("My Teams").tag(true)
             }
             .labelsHidden()
             .pickerStyle(.segmented)
+            #endif
             #if os(tvOS)
             Button { showTeams = true } label: {
                 Label("Manage Teams", systemImage: "star")

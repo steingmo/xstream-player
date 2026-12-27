@@ -24,6 +24,8 @@ final class Library {
     /// The channel on screen. Non-nil is what presents the player.
     var watching: Channel?
     private(set) var playError: String?
+    private(set) var backupTarget: String?
+    private(set) var backupUnavailable = false
     /// The list the channel was picked from, frozen so that changing channel steps through a
     /// stable order even while Recent reshuffles itself underneath.
     private(set) var zapList: [Channel] = []
@@ -287,6 +289,13 @@ final class Library {
         freezeTask?.cancel()
         signingTask = nil
         playError = nil
+        backupUnavailable = false
+        if isBackup {
+            let quality = channel.quality?.rawValue ?? "quality unknown"
+            backupTarget = "\(channel.name) · \(quality)"
+        } else {
+            backupTarget = nil
+        }
         watching = channel
         guard delay > .zero else { return open(channel, isBackup: isBackup) }
         signingTask = Task {
@@ -340,6 +349,8 @@ final class Library {
         signingTask = nil
         replayOnReturn = false
         playError = nil
+        backupTarget = nil
+        backupUnavailable = false
         watching = nil
         player.stop()
     }
@@ -351,6 +362,7 @@ final class Library {
         freezeTask?.cancel()
         freezeTask = Task {
             var watch = FreezeWatch()
+            var nextSearch = Date.distantPast
             while true {
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled else { return }
@@ -358,14 +370,26 @@ final class Library {
                     watch = FreezeWatch()
                     continue
                 }
+                if player.isPlaying && !player.isBuffering && player.reconnectAttempt == 0 {
+                    if let backupTarget {
+                        player.flashOSD("Now playing backup: \(backupTarget)", for: 5)
+                        self.backupTarget = nil
+                    }
+                    backupUnavailable = false
+                }
+                let now = Date()
                 let isFrozen = watch.isFrozen(stuck: player.isLoading || player.isBuffering,
                                               failed: player.errorMessage != nil || player.reconnectAttempt >= 2,
-                                              at: Date())
-                guard isFrozen else { continue }
+                                              at: now)
+                guard isFrozen, now >= nextSearch else { continue }
                 if let watching { football.preferences.failed(watching) }
-                if BackupChannel.isEnabled, await switchToBackup() { return }
-                // Nothing to move to, so leave it to the player to reconnect.
-                try? await Task.sleep(for: .seconds(60))
+                if BackupChannel.isEnabled {
+                    if await switchToBackup() { return }
+                    guard !Task.isCancelled else { return }
+                    backupUnavailable = true
+                }
+                // Keep watching for recovery while the player reconnects.
+                nextSearch = now.addingTimeInterval(60)
                 watch = FreezeWatch()
             }
         }
@@ -383,7 +407,6 @@ final class Library {
         guard let next = found.first(where: { now.timeIntervalSince(frozen[$0.id] ?? .distantPast) > 300 })
         else { return false }
         play(next, isBackup: true)
-        player.flashOSD("The channel froze. Now showing \(next.name).", for: 5)
         return true
     }
 

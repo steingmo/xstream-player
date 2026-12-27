@@ -27,7 +27,12 @@ struct PlayerScreen: View {
     @FocusState private var focus: Focus?
 
     private var player: PlayerController { library.player }
-    private var errorMessage: String? { library.playError ?? player.errorMessage }
+    private var errorMessage: String? {
+        if library.backupUnavailable {
+            return "Playback stopped. No more backup channels are available."
+        }
+        return library.playError ?? player.errorMessage
+    }
 
     /// Live streams can report a short seekable window; only films get a timeline.
     private var canSkip: Bool { player.isSeekable && library.watching?.streamID == nil }
@@ -41,8 +46,8 @@ struct PlayerScreen: View {
             surface
 
             if let errorMessage {
-                errorCard(errorMessage)
-            } else if player.isLoading || player.isBuffering {
+                if panel == nil { errorCard(errorMessage) }
+            } else if library.backupTarget != nil || player.isLoading || player.isBuffering {
                 status
             }
 
@@ -86,18 +91,18 @@ struct PlayerScreen: View {
             flashInfo()
         }
         .onAppear {
-            focus = .surface
+            focus = errorMessage == nil ? .surface : .retry
             flashInfo()
         }
         .onDisappear { hideTask?.cancel() }
         .onChange(of: library.watching?.id) { flashInfo() }
-        .onChange(of: errorMessage) { _, message in
-            if message != nil {
+        .onChange(of: errorMessage != nil) { _, failed in
+            if failed {
                 panel = nil
                 showControls = false
                 showDetails = false
                 moveFocus(to: .retry)
-            } else {
+            } else if panel == nil {
                 moveFocus(to: .surface)
             }
         }
@@ -149,7 +154,11 @@ struct PlayerScreen: View {
         } else if panel != nil {
             let wasFromControls = showControls
             panel = nil
-            moveFocus(to: wasFromControls ? .control("channels") : .surface)
+            if errorMessage != nil {
+                moveFocus(to: .retry)
+            } else {
+                moveFocus(to: wasFromControls ? .control("channels") : .surface)
+            }
             if wasFromControls { scheduleHide(after: 8) }
         } else if showControls {
             hideControls()
@@ -223,12 +232,13 @@ struct PlayerScreen: View {
                     HStack(spacing: 18) {
                         Text(library.watching?.name ?? "").font(.title3).bold().lineLimit(1)
                         if player.isPaused { Image(systemName: "pause.fill") }
-                        if let info = player.videoInfo {
-                            Text(info).font(.caption).foregroundStyle(.secondary)
-                        }
                     }
                     if let channel = library.watching, let now = library.guide.now(channel) {
-                        Text("\(now.timeSpan)   \(now.title)").font(.callout).lineLimit(1)
+                        HStack(spacing: 24) {
+                            Text(now.title).font(.callout).lineLimit(1)
+                            let minutes = max(1, Int(ceil(now.stop.timeIntervalSince(library.guide.clock) / 60)))
+                            Text("\(minutes) min left").font(.callout).bold().fixedSize()
+                        }
                         ProgrammeBar(programme: now, date: library.guide.clock)
                             .frame(maxWidth: 700)
                     }
@@ -260,7 +270,7 @@ struct PlayerScreen: View {
             }
             control("picture", "Picture", "aspectratio") { open(.picture) }
             control("playback", "Playback", "gauge.with.dots.needle.50percent") { open(.playback) }
-            control("details", "Details", "info.circle") {
+            control("details", "Info", "info.circle") {
                 hideControls()
                 showDetails = true
             }
@@ -283,7 +293,11 @@ struct PlayerScreen: View {
     private func sidePanel(_ panel: Panel) -> some View {
         Group {
             if panel == .channels {
-                ZapList()
+                ZapList {
+                    self.panel = nil
+                    hideControls()
+                    moveFocus(to: .surface)
+                }
             } else {
                 List { options(panel) }.roomForFocus()
             }
@@ -405,9 +419,13 @@ struct PlayerScreen: View {
     private var status: some View {
         HStack(spacing: 20) {
             ProgressView()
-            Text(player.reconnectAttempt > 0
-                 ? "Reconnecting (\(player.reconnectAttempt)/\(PlayerController.maxReconnectAttempts))…"
-                 : player.isLoading ? "Connecting…" : "Buffering…")
+            if let target = library.backupTarget {
+                Text("Trying backup channel: \(target)…")
+            } else {
+                Text(player.reconnectAttempt > 0
+                     ? "Reconnecting (\(player.reconnectAttempt)/\(PlayerController.maxReconnectAttempts))…"
+                     : player.isLoading ? "Connecting…" : "Buffering…")
+            }
         }
         .padding(.horizontal, 40)
         .padding(.vertical, 24)
@@ -424,8 +442,8 @@ struct PlayerScreen: View {
                     if let channel = library.watching { library.start(channel) }
                 }
                 .focused($focus, equals: .retry)
-                if library.zapList.count > 1 {
-                    Button("Next Channel") { library.zap(by: 1) }
+                if library.zapList.count > 1 || !library.index.channels.isEmpty {
+                    Button("Choose Channel") { open(.channels) }
                 }
                 Button("Close") { library.stopWatching() }
             }
@@ -502,14 +520,22 @@ private struct StatsOverlay: View {
 }
 
 private struct ZapList: View {
+    let onSelect: () -> Void
     @Environment(Library.self) private var library
     @FocusState private var focused: Channel.ID?
 
     var body: some View {
+        let expand = library.zapList.count <= 1 && !library.index.channels.isEmpty
+        let channels = expand ? library.index.channels : library.zapList
         ScrollViewReader { proxy in
-            List(library.zapList) { channel in
+            List(channels) { channel in
                 Button {
-                    library.start(channel)
+                    if expand {
+                        library.watch(channel, from: channels)
+                    } else {
+                        library.start(channel)
+                    }
+                    onSelect()
                 } label: {
                     ChannelLabel(channel: channel, guide: library.guide, server: library.currentServer,
                                  isFavorite: library.isFavorite(channel))

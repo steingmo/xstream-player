@@ -15,39 +15,31 @@ struct SettingsView: View {
         @Bindable var player = library.player
         NavigationStack {
             Form {
+                Section("Languages") {
+                    languagePicker("Audio", selection: $audioLang)
+                    Toggle("Show Subtitles Automatically", isOn: $autoSubtitles)
+                    languagePicker("Subtitles", selection: $subtitleLang)
+                }
+
+                Section {
+                    Toggle("Automatic Backup Channel", isOn: $useBackupChannel)
+                    Toggle("Match Frame Rate", isOn: $matchFrameRate)
+                    Picker("Aspect Ratio", selection: $player.aspectMode) {
+                        ForEach(AspectMode.allCases) { Text($0.label).tag($0) }
+                    }
+                    NavigationLink("Advanced") { advancedSettings }
+                } header: {
+                    Text("Playback")
+                } footer: {
+                    Text("Automatic Backup Channel tries another quality if live TV freezes. To match frame rates, also enable Match Frame Rate in Apple TV Settings under Video and Audio → Match Content.")
+                }
+
                 serverSection
                 backupSection
                 Section {
                     NavigationLink("TV Guide") { GuideSettings() }
                 }
                 if let account = library.accountInfo { accountSection(account) }
-
-                Section {
-                    Picker("Player Engine", selection: $player.engineChoice) {
-                        ForEach(EngineChoice.allCases) { Text($0.label).tag($0) }
-                    }
-                    Toggle("Automatic Backup Channel", isOn: $useBackupChannel)
-                    Toggle("Match Frame Rate", isOn: $matchFrameRate)
-                    Picker("Buffer", selection: $player.bufferProfile) {
-                        ForEach(BufferProfile.allCases) { Text($0.label).tag($0) }
-                    }
-                    Picker("Aspect Ratio", selection: $player.aspectMode) {
-                        ForEach(AspectMode.allCases) { Text($0.label).tag($0) }
-                    }
-                    Picker("Deinterlace", selection: $player.deinterlace) {
-                        ForEach(DeinterlaceMode.allCases) { Text($0.label).tag($0) }
-                    }
-                } header: {
-                    Text("Playback")
-                } footer: {
-                    Text("Automatic uses Apple's player where it can and mpv for the rest. Automatic Backup Channel moves a live channel that freezes to the same channel in another quality. For smoother movement, also turn on Match Frame Rate in the Apple TV's own Settings, under Video and Audio, Match Content.")
-                }
-
-                Section("Languages") {
-                    languagePicker("Audio", selection: $audioLang)
-                    Toggle("Show Subtitles Automatically", isOn: $autoSubtitles)
-                    languagePicker("Subtitles", selection: $subtitleLang)
-                }
 
                 Section("About") {
                     LabeledContent("Version", value: Self.version)
@@ -70,6 +62,34 @@ struct SettingsView: View {
             Button("Remove", role: .destructive) { library.delete(source) }
             Button("Cancel", role: .cancel) {}
         }
+    }
+
+    private var advancedSettings: some View {
+        @Bindable var player = library.player
+        return Form {
+            Section {
+                Picker("Player Engine", selection: $player.engineChoice) {
+                    ForEach(EngineChoice.allCases) { Text($0.label).tag($0) }
+                }
+            } footer: {
+                Text("Automatic uses Apple’s player when possible and mpv for other streams.")
+            }
+            Section {
+                Picker("Deinterlace", selection: $player.deinterlace) {
+                    ForEach(DeinterlaceMode.allCases) { Text($0.label).tag($0) }
+                }
+            } footer: {
+                Text("Deinterlace removes horizontal lines from moving objects on interlaced broadcasts.")
+            }
+            Section {
+                Picker("Buffer", selection: $player.bufferProfile) {
+                    ForEach(BufferProfile.allCases) { Text($0.label).tag($0) }
+                }
+            } footer: {
+                Text("A larger buffer can reduce interruptions on slower connections but may delay playback.")
+            }
+        }
+        .navigationTitle("Advanced")
     }
 
     private var serverSection: some View {
