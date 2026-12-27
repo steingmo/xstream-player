@@ -13,6 +13,9 @@ struct FootballOptions: View {
                 Button("Done") { dismiss() }
             }
             Form {
+                #if os(tvOS)
+                TeamSelection(preferences: preferences)
+                #else
                 Section("My Teams") {
                     HStack {
                         TextField("Team name", text: $team).onSubmit(add)
@@ -24,6 +27,7 @@ struct FootballOptions: View {
                         }
                     }
                 }
+                #endif
                 Section {
                     Picker("Preferred broadcast region", selection: $preferences.country) {
                         Text("Automatic").tag("")
@@ -67,6 +71,75 @@ struct FootballOptions: View {
         team = ""
     }
 }
+
+#if os(tvOS)
+private struct TeamSelection: View {
+    let preferences: FootballPreferences
+    @State private var query = ""
+
+    var body: some View {
+        Section("My Teams") {
+            // Give the keyboard its own focusable row, independent of the follow button.
+            TextField("Enter a team name", text: $query)
+                .font(.body)
+                .autocorrectionDisabled()
+            let name = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !TeamNames.words(name).isEmpty {
+                if preferences.follows(name) {
+                    Label("Already following \(name)", systemImage: "star.fill")
+                } else {
+                    Button {
+                        preferences.toggle(name)
+                        query = ""
+                    } label: {
+                        Label("Follow \(name)", systemImage: "star")
+                    }
+                }
+            }
+            ForEach(preferences.teams, id: \.self) { name in
+                Button { preferences.toggle(name) } label: {
+                    Label("Unfollow \(name)", systemImage: "star.slash")
+                }
+            }
+        }
+    }
+}
+
+struct TeamPicker: View {
+    let schedule: FootballSchedule
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let prefs = schedule.preferences
+        let names = Set(schedule.matches.flatMap(\.teams)).sorted {
+            $0.localizedStandardCompare($1) == .orderedAscending
+        }
+        VStack {
+            HStack {
+                Text("Manage Teams").font(.title2.bold())
+                Spacer()
+                Button("Done") { dismiss() }
+            }
+            List {
+                TeamSelection(preferences: prefs)
+                if !names.isEmpty {
+                    Section("Teams in the match list") {
+                        ForEach(names, id: \.self) { name in
+                            let followed = prefs.follows(name)
+                            Button { prefs.toggle(name) } label: {
+                                Label(name, systemImage: followed ? "star.fill" : "star")
+                            }
+                            .accessibilityLabel(followed ? "Unfollow \(name)" : "Follow \(name)")
+                        }
+                    }
+                }
+            }
+            .roomForFocus()
+        }
+        .padding()
+    }
+}
+#endif
 
 struct MatchActions: View {
     let match: Match
@@ -118,6 +191,9 @@ struct MatchBadges: View {
 
 struct FootballToolbar: View {
     @Bindable var prefs: FootballPreferences
+    #if os(tvOS)
+    @Binding var showTeams: Bool
+    #endif
     @State private var options = false
 
     var body: some View {
@@ -128,6 +204,11 @@ struct FootballToolbar: View {
             }
             .labelsHidden()
             .pickerStyle(.segmented)
+            #if os(tvOS)
+            Button { showTeams = true } label: {
+                Label("Manage Teams", systemImage: "star")
+            }
+            #endif
             Button { options = true } label: {
                 Label("Football Settings", systemImage: "slider.horizontal.3")
             }

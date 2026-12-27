@@ -12,6 +12,7 @@ struct FootballView: View {
     @Environment(Library.self) private var library
     @State private var refreshCount = 0
     @State private var refreshed = 0
+    @State private var showTeams = false
 
     private var schedule: FootballSchedule { library.football }
 
@@ -20,7 +21,7 @@ struct FootballView: View {
         let sections = schedule.sections(at: library.guide.clock)
         NavigationStack {
             VStack {
-                FootballToolbar(prefs: prefs)
+                FootballToolbar(prefs: prefs, showTeams: $showTeams)
                 List {
                     ForEach(sections, id: \.title) { section in
                         Section(section.title) {
@@ -45,6 +46,7 @@ struct FootballView: View {
                 .navigationDestination(for: Match.self) { MatchChannels(matchID: $0.id) }
             }
         }
+        .sheet(isPresented: $showTeams) { TeamPicker(schedule: schedule) }
         .alert("Match Reminder", isPresented: Binding(get: { prefs.problem != nil }, set: { if !$0 { prefs.problem = nil } })) {
             Button("OK") { prefs.problem = nil }
         } message: { Text(prefs.problem ?? "") }
@@ -71,16 +73,26 @@ struct FootballView: View {
 
     @ViewBuilder
     private var emptyState: some View {
-        if schedule.preferences.onlyMine {
+        if schedule.preferences.onlyMine && schedule.preferences.teams.isEmpty {
             ContentUnavailableView {
-                Label("No Matches for My Teams", systemImage: "star")
+                Label("Choose Your Teams", systemImage: "star")
             } description: {
-                Text("Follow a team to see its matches here when available.")
+                Text("Pick a team from the match list or enter its name.")
             } actions: {
+                Button("Choose Teams") { showTeams = true }
                 Button("Show All Matches") { schedule.preferences.onlyMine = false }
             }
         } else if schedule.isLoading || library.isLoading {
             ProgressView("Looking for matches…")
+        } else if schedule.preferences.onlyMine {
+            ContentUnavailableView {
+                Label("No Matches for My Teams", systemImage: "star")
+            } description: {
+                Text(schedule.problem ?? "No matches for your teams are listed on your channels in the next two days.")
+            } actions: {
+                Button("Manage Teams") { showTeams = true }
+                Button("Show All Matches") { schedule.preferences.onlyMine = false }
+            }
         } else {
             ContentUnavailableView {
                 Label("No Matches Found", systemImage: "soccerball")
