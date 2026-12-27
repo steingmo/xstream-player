@@ -71,65 +71,70 @@ struct FootballOptions: View {
 }
 
 #if os(tvOS)
-private struct TeamSelection: View {
-    let preferences: FootballPreferences
-    @Environment(Library.self) private var library
-    @State private var query = ""
-
-    var body: some View {
-        Section("My Teams") {
-            // Give the keyboard its own focusable row, independent of the follow button.
-            TextField("Search teams", text: $query)
-                .font(.body)
-                .autocorrectionDisabled()
-            let name = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            let names = Set(library.football.matches.flatMap(\.teams)).union(preferences.teams)
-            let results = names.filter { name.isEmpty || $0.localizedStandardContains(name) }
-                .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-            if !name.isEmpty {
-                Button("Clear Search") { query = "" }
-            }
-            if results.isEmpty {
-                Text(name.isEmpty ? "Search by name to add a team." : "No teams found.")
-            }
-            ForEach(results, id: \.self) { name in
-                let followed = preferences.follows(name)
-                Button { preferences.toggle(name) } label: {
-                    Label(name, systemImage: followed ? "star.fill" : "star")
-                }
-                .accessibilityLabel(followed ? "Unfollow \(name)" : "Follow \(name)")
-            }
-            if !TeamNames.words(name).isEmpty && !preferences.follows(name)
-                && !results.contains(where: { $0.localizedCaseInsensitiveCompare(name) == .orderedSame }) {
-                Button {
-                    preferences.toggle(name)
-                    query = ""
-                } label: {
-                    Label("Add “\(name)” Anyway", systemImage: "plus")
-                }
-            }
-        }
-    }
-}
-
 struct TeamPicker: View {
     let schedule: FootballSchedule
     @Environment(\.dismiss) private var dismiss
+    @Namespace private var pickerFocus
+    @State private var query = ""
+
+    // Offer selectable rows even before the first fixture download succeeds.
+    private static let suggestions = [
+        "Arsenal", "Barcelona", "Bayern Munich", "Chelsea", "Liverpool",
+        "Manchester City", "Manchester United", "Real Madrid", "Tottenham"
+    ]
 
     var body: some View {
-        let prefs = schedule.preferences
-        VStack {
+        let preferences = schedule.preferences
+        let name = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fixtures = schedule.matches.flatMap(\.teams)
+        let names = Set(fixtures.isEmpty ? Self.suggestions : fixtures).union(preferences.teams)
+        let results = names.filter { name.isEmpty || $0.localizedStandardContains(name) }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        VStack(alignment: .leading, spacing: 26) {
             HStack {
                 Text("Manage Teams").font(.title2.bold())
                 Spacer()
+                Text("\(preferences.teams.count) following").foregroundStyle(.secondary)
                 Button("Done") { dismiss() }
             }
+            // Keep keyboard access independent of list sizing and filtering.
+            TextField("Search or enter a team name", text: $query)
+                .font(.body)
+                .autocorrectionDisabled()
+                .prefersDefaultFocus(true, in: pickerFocus)
+            HStack {
+                Text(fixtures.isEmpty ? "Suggestions and saved teams. Select a team to toggle its star." : "Select a team to follow or unfollow it.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                if !name.isEmpty { Button("Clear Search") { query = "" } }
+            }
             List {
-                TeamSelection(preferences: prefs)
+                ForEach(results, id: \.self) { name in
+                    let followed = preferences.follows(name)
+                    Button { preferences.toggle(name) } label: {
+                        Label(name, systemImage: followed ? "star.fill" : "star")
+                    }
+                    .accessibilityLabel(followed ? "Unfollow \(name)" : "Follow \(name)")
+                }
+                if !TeamNames.words(name).isEmpty && !preferences.follows(name)
+                    && !results.contains(where: { $0.localizedCaseInsensitiveCompare(name) == .orderedSame }) {
+                    Button {
+                        preferences.toggle(name)
+                        query = ""
+                    } label: {
+                        Label("Follow “\(name)” by name", systemImage: "plus")
+                    }
+                } else if results.isEmpty {
+                    Text(preferences.follows(name) ? "Already following this team." : "Enter a full team name.")
+                }
             }
             .roomForFocus()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .focusSection()
         }
-        .padding()
+        .padding(.horizontal, 90)
+        .padding(.vertical, 32)
+        .focusScope(pickerFocus)
     }
 }
 #endif
@@ -219,6 +224,10 @@ struct FootballToolbar: View {
         }
         .padding(.horizontal)
         .padding(.vertical, 6)
+        #if os(tvOS)
+        .fullScreenCover(isPresented: $options) { FootballOptions(preferences: prefs) }
+        #else
         .sheet(isPresented: $options) { FootballOptions(preferences: prefs) }
+        #endif
     }
 }

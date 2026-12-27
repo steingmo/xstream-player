@@ -98,7 +98,7 @@ struct FootballView: View {
                 .navigationDestination(item: $details) { MatchChannels(matchID: $0.id) }
             }
         }
-        .sheet(isPresented: $showTeams) { TeamPicker(schedule: schedule) }
+        .fullScreenCover(isPresented: $showTeams) { TeamPicker(schedule: schedule) }
         .alert("Match Reminder", isPresented: Binding(get: { prefs.problem != nil }, set: { if !$0 { prefs.problem = nil } })) {
             Button("OK") { prefs.problem = nil }
         } message: { Text(prefs.problem ?? "") }
