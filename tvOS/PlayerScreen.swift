@@ -227,7 +227,7 @@ struct PlayerScreen: View {
     private var infoBar: some View {
         VStack(alignment: .leading, spacing: 22) {
             HStack(alignment: .center, spacing: 28) {
-                LogoImage(url: library.watching?.logo, width: 150, height: 90, placeholderFont: .largeTitle)
+                ChannelArt(channel: library.watching, width: 176, height: 104, radius: 18)
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 18) {
                         Text(library.watching?.name ?? "").font(.title3).bold().lineLimit(1)
@@ -256,11 +256,11 @@ struct PlayerScreen: View {
     }
 
     private var controls: some View {
-        HStack(spacing: 24) {
+        HStack(spacing: 14) {
             control("channels", "Channels", "list.bullet") { open(.channels) }
             if let channel = library.watching {
                 let starred = library.isFavorite(channel)
-                control("favorite", starred ? "Unfavorite" : "Favorite", starred ? "star.fill" : "star") {
+                control("favorite", "Favorite", starred ? "star.fill" : "star") {
                     library.toggleFavorite(channel)
                 }
             }
@@ -270,21 +270,25 @@ struct PlayerScreen: View {
             }
             control("picture", "Picture", "aspectratio") { open(.picture) }
             control("playback", "Playback", "gauge.with.dots.needle.50percent") { open(.playback) }
-            control("details", "Info", "info.circle") {
+            control("details", "Info", "info.circle", iconOnly: true) {
                 hideControls()
                 showDetails = true
             }
-            control("reload", "Reload", "arrow.clockwise") {
+            control("reload", "Reload", "arrow.clockwise", iconOnly: true) {
                 if let channel = library.watching { library.start(channel) }
             }
         }
         .focusSection()
     }
 
-    private func control(_ id: String, _ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
+    /// The last two are icons only, so that the row still fits when there are subtitles.
+    private func control(_ id: String, _ title: String, _ icon: String, iconOnly: Bool = false,
+                         action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: icon).font(.callout)
+            if iconOnly { Image(systemName: icon) } else { Label(title, systemImage: icon) }
         }
+        .accessibilityLabel(id == "favorite" && icon == "star.fill" ? "Remove from Favorites" : title)
+        .buttonStyle(ChipStyle())
         .focused($focus, equals: .control(id))
     }
 
@@ -447,6 +451,7 @@ struct PlayerScreen: View {
                 }
                 Button("Close") { library.stopWatching() }
             }
+            .buttonStyle(ChipStyle())
         }
         .padding(60)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 30))
@@ -540,6 +545,8 @@ private struct ZapList: View {
                     ChannelLabel(channel: channel, guide: library.guide, server: library.currentServer,
                                  isFavorite: library.isFavorite(channel))
                 }
+                .buttonStyle(RowStyle())
+                .listRowBackground(Color.clear)
                 .focused($focused, equals: channel.id)
             }
             .roomForFocus()

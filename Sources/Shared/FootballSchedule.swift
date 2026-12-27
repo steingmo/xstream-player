@@ -32,6 +32,12 @@ final class FootballSchedule {
     @ObservationIgnored private var fixtures: [Fixture] = []
     @ObservationIgnored private var sourceID: Source.ID?
 
+    /// Every match that isn't over yet, in the order they start, whatever the page is filtered to.
+    func matches(at now: Date) -> [Match] {
+        matches.filter { $0.stop.map { $0 > now } ?? true }
+            .sorted { ($0.start ?? .distantFuture) < ($1.start ?? .distantFuture) }
+    }
+
     /// The matches that aren't over yet, by day.
     func sections(at now: Date) -> [(title: String, matches: [Match])] {
         var live: [Match] = [], today: [Match] = [], tomorrow: [Match] = [], later: [Match] = [], untimed: [Match] = []

@@ -70,75 +70,6 @@ struct FootballOptions: View {
     }
 }
 
-#if os(tvOS)
-struct TeamPicker: View {
-    let schedule: FootballSchedule
-    @Environment(\.dismiss) private var dismiss
-    @Namespace private var pickerFocus
-    @State private var query = ""
-
-    // Offer selectable rows even before the first fixture download succeeds.
-    private static let suggestions = [
-        "Arsenal", "Barcelona", "Bayern Munich", "Chelsea", "Liverpool",
-        "Manchester City", "Manchester United", "Real Madrid", "Tottenham"
-    ]
-
-    var body: some View {
-        let preferences = schedule.preferences
-        let name = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fixtures = schedule.matches.flatMap(\.teams)
-        let names = Set(fixtures.isEmpty ? Self.suggestions : fixtures).union(preferences.teams)
-        let results = names.filter { name.isEmpty || $0.localizedStandardContains(name) }
-            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-        VStack(alignment: .leading, spacing: 26) {
-            HStack {
-                Text("Manage Teams").font(.title2.bold())
-                Spacer()
-                Text("\(preferences.teams.count) following").foregroundStyle(.secondary)
-                Button("Done") { dismiss() }
-            }
-            // Keep keyboard access independent of list sizing and filtering.
-            TextField("Search or enter a team name", text: $query)
-                .font(.body)
-                .autocorrectionDisabled()
-                .prefersDefaultFocus(true, in: pickerFocus)
-            HStack {
-                Text(fixtures.isEmpty ? "Suggestions and saved teams. Select a team to toggle its star." : "Select a team to follow or unfollow it.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                if !name.isEmpty { Button("Clear Search") { query = "" } }
-            }
-            List {
-                ForEach(results, id: \.self) { name in
-                    let followed = preferences.follows(name)
-                    Button { preferences.toggle(name) } label: {
-                        Label(name, systemImage: followed ? "star.fill" : "star")
-                    }
-                    .accessibilityLabel(followed ? "Unfollow \(name)" : "Follow \(name)")
-                }
-                if !TeamNames.words(name).isEmpty && !preferences.follows(name)
-                    && !results.contains(where: { $0.localizedCaseInsensitiveCompare(name) == .orderedSame }) {
-                    Button {
-                        preferences.toggle(name)
-                        query = ""
-                    } label: {
-                        Label("Follow “\(name)” by name", systemImage: "plus")
-                    }
-                } else if results.isEmpty {
-                    Text(preferences.follows(name) ? "Already following this team." : "Enter a full team name.")
-                }
-            }
-            .roomForFocus()
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .focusSection()
-        }
-        .padding(.horizontal, 90)
-        .padding(.vertical, 32)
-        .focusScope(pickerFocus)
-    }
-}
-#endif
-
 struct MatchActions: View {
     let match: Match
     let preferences: FootballPreferences
@@ -187,47 +118,28 @@ struct MatchBadges: View {
     }
 }
 
+#if os(macOS)
 struct FootballToolbar: View {
     @Bindable var prefs: FootballPreferences
-    #if os(tvOS)
-    @Binding var showTeams: Bool
-    #endif
     @State private var options = false
 
     var body: some View {
         HStack {
-            #if os(tvOS)
-            Button { prefs.onlyMine.toggle() } label: {
-                Label("My Teams", systemImage: prefs.onlyMine ? "checkmark.circle.fill" : "circle")
-            }
-            .accessibilityValue(prefs.onlyMine ? "On" : "Off")
-            #else
             Picker("Matches", selection: $prefs.onlyMine) {
                 Text("All").tag(false)
                 Text("My Teams").tag(true)
             }
             .labelsHidden()
             .pickerStyle(.segmented)
-            #endif
-            #if os(tvOS)
-            Button { showTeams = true } label: {
-                Label("Manage Teams", systemImage: "star")
-            }
-            #endif
             Button { options = true } label: {
                 Label("Football Settings", systemImage: "slider.horizontal.3")
             }
-            #if os(macOS)
             .labelStyle(.iconOnly)
             .help("Teams, region and reminders")
-            #endif
         }
         .padding(.horizontal)
         .padding(.vertical, 6)
-        #if os(tvOS)
-        .fullScreenCover(isPresented: $options) { FootballOptions(preferences: prefs) }
-        #else
         .sheet(isPresented: $options) { FootballOptions(preferences: prefs) }
-        #endif
     }
 }
+#endif

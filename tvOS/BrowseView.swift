@@ -9,15 +9,17 @@ struct BrowseView: View {
     @AppStorage("didShowChannelFavoritesTip") private var didShowFavoritesTip = false
 
     var body: some View {
-        HStack(alignment: .top, spacing: 40) {
+        HStack(alignment: .top, spacing: 24) {
             sidebar
-                .frame(width: focusedChannel == nil && returnID == nil ? 430 : 310)
+                .frame(width: 430)
                 .focusSection()
             channelList
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .focusSection()
-            GuidePanel(highlight: highlight)
+            // An overlay, so that a long description can't push the lists around.
+            Color.clear
                 .frame(width: 460)
+                .overlay(alignment: .top) { GuidePanel(highlight: highlight) }
         }
         .clipShape(BelowTabBar())
         .onChange(of: library.selectedID) {
@@ -29,28 +31,39 @@ struct BrowseView: View {
 
     private var sidebar: some View {
         List {
-            Section("Servers") {
+            Section {
                 ForEach(library.sources) { serverRow($0) }
+            } header: {
+                Text("Servers").foregroundStyle(.white.opacity(0.7))
             }
             Section {
                 ForEach(library.categories, id: \.self) { name in
                     Button {
                         library.group = name
                     } label: {
-                        HStack {
-                            Text(name).lineLimit(1)
-                            Spacer()
-                            if name == library.group {
-                                Image(systemName: "checkmark").font(.caption)
-                            }
+                        HStack(spacing: 16) {
+                            Image(systemName: Self.icon(name)).font(.caption).frame(width: 40)
+                            Text(name.replacingOccurrences(of: "\u{2605} ", with: "")).lineLimit(1)
+                            Spacer(minLength: 0)
                         }
                     }
+                    .buttonStyle(SidebarStyle(isOn: name == library.group))
+                    .accessibilityAddTraits(name == library.group ? .isSelected : [])
                 }
             } header: {
-                Text("Categories").padding(.bottom, 10)   // clear of the highlighted first row
+                Text("Categories").foregroundStyle(.white.opacity(0.7)).padding(.bottom, 10)   // clear of the highlighted first row
             }
         }
         .roomForFocus()
+    }
+
+    private static func icon(_ group: String) -> String {
+        switch group {
+        case ChannelIndex.allGroup: "square.grid.2x2.fill"
+        case ChannelIndex.favoritesGroup: "star.fill"
+        case ChannelIndex.recentsGroup: "clock.fill"
+        default: group.hasPrefix(SourceFilter.moviePrefix) ? "film" : "tv"
+        }
     }
 
     private func serverRow(_ source: Source) -> some View {
@@ -59,7 +72,7 @@ struct BrowseView: View {
             library.select(source.id)
         } label: {
             HStack(spacing: 16) {
-                Image(systemName: source.icon).frame(width: 44)
+                Image(systemName: source.icon).font(.caption).frame(width: 40)
                 Text(source.name).lineLimit(1)
                 Spacer()
                 if isSelected {
@@ -72,10 +85,10 @@ struct BrowseView: View {
                             .foregroundStyle(.secondary)
                             .fixedSize()   // a long name gives way, not the number
                     }
-                    Image(systemName: "checkmark").font(.caption)
                 }
             }
         }
+        .buttonStyle(SidebarStyle(isOn: isSelected))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
@@ -123,7 +136,7 @@ struct BrowseView: View {
                     Text("Hold the center button to change favorites.")
                         .font(.caption)
                         .padding()
-                        .background(.regularMaterial, in: Capsule())
+                        .background(Color(hex: 0x23264A), in: Capsule())
                         .allowsHitTesting(false)
                         .task {
                             try? await Task.sleep(for: .seconds(7))
@@ -137,7 +150,7 @@ struct BrowseView: View {
                         .font(.caption)
                         .padding(.horizontal, 24)
                         .padding(.vertical, 12)
-                        .background(.regularMaterial, in: Capsule())
+                        .background(Color(hex: 0x23264A), in: Capsule())
                 }
             }
         }
@@ -175,18 +188,54 @@ private final class Highlight {
     var channel: Channel?
 }
 
-private struct ChannelCardStyle: ButtonStyle {
-    @Environment(\.isFocused) private var focused
-
+/// A channel row: a quiet strip until it is highlighted.
+struct RowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 16)
         configuration.label
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(.primary.opacity(focused ? 0.16 : 0.05), in: shape)
-            .overlay(shape.strokeBorder(.white, lineWidth: focused ? 4 : 0))
-            .scaleEffect(configuration.isPressed ? 0.98 : (focused ? 1.03 : 1))
-            .animation(.easeOut(duration: 0.15), value: focused)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+            .modifier(RowLook(pressed: configuration.isPressed))
+    }
+
+    private struct RowLook: ViewModifier {
+        @Environment(\.isFocused) private var focused
+        let pressed: Bool
+
+        func body(content: Content) -> some View {
+            let shape = RoundedRectangle(cornerRadius: 20)
+            content
+                .foregroundStyle(.white)
+                .background(.white.opacity(focused ? 0.22 : 0.06), in: shape)
+                .overlay(shape.strokeBorder(.white, lineWidth: focused ? 4 : 0))
+                .scaleEffect(focused && !pressed ? 1.02 : 1)
+                .animation(.easeOut(duration: 0.12), value: focused)
+        }
+    }
+}
+
+/// Servers and categories: brand colours on the chosen one, white under the remote.
+private struct SidebarStyle: ButtonStyle {
+    let isOn: Bool
+
+    func makeBody(configuration: Configuration) -> some View { Row(configuration: configuration, isOn: isOn) }
+
+    private struct Row: View {
+        @Environment(\.isFocused) private var focused
+        let configuration: Configuration
+        let isOn: Bool
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: 18)
+            configuration.label
+                .font(.callout.weight(isOn ? .semibold : .regular))
+                .foregroundStyle(focused ? .black : .white)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 64)
+                .background {
+                    if focused { shape.fill(.white) } else if isOn { shape.fill(Theme.brand.opacity(0.8)) }
+                }
+                .animation(.easeOut(duration: 0.12), value: focused)
+        }
     }
 }
 
@@ -202,7 +251,8 @@ struct ChannelButton: View {
             ChannelLabel(channel: channel, guide: library.guide, server: library.currentServer,
                          isFavorite: library.isFavorite(channel))
         }
-        .buttonStyle(ChannelCardStyle())
+        .buttonStyle(RowStyle())
+        .listRowBackground(Color.clear)
         .sheet(isPresented: $mapping) {
             if let source = library.selectedID { GuideMapping(channel: channel, source: source) }
         }
@@ -240,7 +290,7 @@ struct ChannelLabel: View {
         let now = guide.now(channel)
         let next = guide.programmes(channel).first { $0.start > guide.clock }
         HStack(spacing: 18) {
-            LogoImage(url: channel.logo, width: 96, height: 60)
+            ChannelArt(channel: channel, width: 124, height: 72)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 12) {
                     Text(channel.name).lineLimit(1)
@@ -286,17 +336,18 @@ struct ChannelLabel: View {
 struct ProgrammeBar: View {
     let programme: Programme
     let date: Date
+    var fill = AnyShapeStyle(Theme.brand)
 
     var body: some View {
         let total = max(programme.stop.timeIntervalSince(programme.start), 1)
         let done = min(max(date.timeIntervalSince(programme.start) / total, 0), 1)
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Capsule().fill(.gray.opacity(0.35))
-                Capsule().fill(.tint).frame(width: geo.size.width * done)
+                Capsule().fill(.white.opacity(0.25))
+                Capsule().fill(fill).frame(width: geo.size.width * done)
             }
         }
-        .frame(height: 5)
+        .frame(height: 6)
     }
 }
 
@@ -307,20 +358,21 @@ private struct GuidePanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             if let channel = highlight.channel {
-                LogoImage(url: channel.logo, width: 220, height: 120, placeholderFont: .largeTitle)
-                Text(channel.name).font(.headline)
+                ChannelArt(channel: channel, width: 408, height: 176, radius: 20)
+                Text(channel.name).font(.headline).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 let programmes = library.guide.programmes(channel)
                 if let now = library.guide.now(channel) {
                     Text(now.timeSpan).font(.caption).foregroundStyle(.secondary)
                     Text(now.title).font(.callout).bold()
                     ProgrammeBar(programme: now, date: library.guide.clock)
                     if !now.summary.isEmpty {
-                        Text(now.summary).font(.caption).foregroundStyle(.secondary).lineLimit(8)
+                        Text(now.summary).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 } else if let notes = channel.notes {
                     Text(notes).font(.caption).foregroundStyle(.secondary).lineLimit(14)
                 }
-                let upcoming = programmes.filter { $0.start > library.guide.clock }.prefix(4)
+                let upcoming = programmes.filter { $0.start > library.guide.clock }.prefix(3)
                 if !upcoming.isEmpty {
                     Text("Up next").font(.caption).bold().padding(.top, 10)
                     ForEach(Array(upcoming)) { programme in
@@ -334,7 +386,8 @@ private struct GuidePanel: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 20)
+        .padding(26)
+        .background(highlight.channel == nil ? .clear : Theme.card, in: RoundedRectangle(cornerRadius: 30))
     }
 }
 
@@ -346,9 +399,10 @@ private struct BelowTabBar: Shape {
 
 extension View {
     /// The highlighted row grows past its normal width, and a list cuts it off at its own
-    /// edges. Inset the rows and stop the list from clipping so the highlight stays whole.
+    /// edges. Inset the list and stop it from clipping so the highlight stays whole. Content
+    /// margins would do too, but a list drops them now and then and its rows jump sideways.
     func roomForFocus() -> some View {
-        contentMargins(.horizontal, 30, for: .scrollContent)
+        padding(.horizontal, 10)
             .scrollClipDisabled()
     }
 }

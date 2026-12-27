@@ -80,6 +80,8 @@ struct LogoImage: View {
     let width: CGFloat
     let height: CGFloat
     var placeholderFont: Font = .body
+    /// Shown instead of the TV symbol while there is no picture.
+    var placeholder: String? = nil
 
     @State private var image: PlatformImage?
 
@@ -99,6 +101,8 @@ struct LogoImage: View {
                 platformImage(image)
                     .resizable()
                     .scaledToFit()
+            } else if let placeholder {
+                Text(placeholder).font(placeholderFont).lineLimit(1).minimumScaleFactor(0.5)
             } else {
                 Image(systemName: "tv")
                     .font(placeholderFont)

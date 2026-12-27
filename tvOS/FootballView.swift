@@ -13,6 +13,7 @@ struct FootballView: View {
     @State private var refreshCount = 0
     @State private var refreshed = 0
     @State private var showTeams = false
+    @State private var showOptions = false
 
     private enum Period: String, CaseIterable {
         case all = "All", live = "Live", today = "Today", tomorrow = "Tomorrow"
@@ -27,14 +28,10 @@ struct FootballView: View {
         }
     }
 
-    private enum Target: Hashable {
-        case watch(Match.ID), channels(Match.ID)
-    }
-
     @State private var period = Period.all
     @State private var details: Match?
-    @State private var resume: Target?
-    @FocusState private var focus: Target?
+    @State private var resume: Match.ID?
+    @FocusState private var focus: Match.ID?
     @State private var hasFixtures = false
 
     private var schedule: FootballSchedule { library.football }
@@ -44,61 +41,36 @@ struct FootballView: View {
         let sections = schedule.sections(at: library.guide.clock)
         let visible = sections.filter { period == .all || period.section == $0.title }
         NavigationStack {
-            VStack {
-                FootballToolbar(prefs: prefs, showTeams: $showTeams)
-                Picker("When", selection: $period) {
-                    ForEach(Period.allCases, id: \.self) { option in
-                        let count = sections.filter { option == .all || option.section == $0.title }
-                            .reduce(0) { $0 + $1.matches.count }
-                        Text("\(option.rawValue) (\(count))").tag(option)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .padding(.horizontal)
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(spacing: 24) {
-                            ForEach(visible, id: \.title) { section in
-                                let title = Period.allCases.first { $0.section == section.title }?.rawValue ?? section.title
-                                Text("\(title) (\(section.matches.count))")
-                                    .font(.headline).frame(maxWidth: .infinity, alignment: .leading)
-                                ForEach(section.matches) { row($0).id($0.id) }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 34) {
+                        filters(sections)
+                        ForEach(visible, id: \.title) { section in
+                            Text(section.title).font(.headline)
+                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 36), count: 3), spacing: 36) {
+                                ForEach(section.matches) { card($0).id($0.id) }
                             }
-                            if !visible.isEmpty {
-                                VStack {
-                                    Button(schedule.isLoading ? "Refreshing…" : "Refresh") { refreshCount += 1 }
-                                        .disabled(schedule.isLoading)
-
-                                    if let problem = schedule.problem {
-                                        Text("Refresh failed: \(problem)")
-                                    } else if let date = schedule.updatedAt {
-                                        Text("From liveonsat.com, steingmo.github.io/pl and your provider's TV guide, read \(date.formatted(date: .abbreviated, time: .shortened)). \(schedule.waitingNote ?? "")")
-                                    }
-                                }
-                            }
+                            .focusSection()
                         }
-                        .padding(.vertical, 30)
+                        if visible.isEmpty { emptyState.frame(maxWidth: .infinity, minHeight: 620) } else { footer }
                     }
-                    .roomForFocus()
-                    .overlay { if visible.isEmpty { emptyState } }
-                    .task(id: library.watching == nil && details == nil) {
-                        guard library.watching == nil, details == nil, let target = resume else { return }
-                        resume = nil
-                        let id: Match.ID
-                        switch target {
-                        case .watch(let value), .channels(let value): id = value
-                        }
-                        guard visible.contains(where: { $0.matches.contains { $0.id == id } }) else { return }
-                        proxy.scrollTo(id)
-                        await Task.yield()
-                        focus = target
-                    }
+                    .padding(.vertical, 24)
+                    .padding(.horizontal, 24)
                 }
-                .navigationDestination(item: $details) { MatchChannels(matchID: $0.id) }
+                .scrollClipDisabled()
+                .task(id: library.watching == nil && details == nil) {
+                    guard library.watching == nil, details == nil, let id = resume else { return }
+                    resume = nil
+                    guard visible.contains(where: { $0.matches.contains { $0.id == id } }) else { return }
+                    proxy.scrollTo(id)
+                    await Task.yield()
+                    focus = id
+                }
             }
+            .navigationDestination(item: $details) { MatchChannels(matchID: $0.id) }
         }
         .fullScreenCover(isPresented: $showTeams) { TeamPicker(schedule: schedule) }
+        .fullScreenCover(isPresented: $showOptions) { FootballOptions(preferences: prefs).background(Backdrop()) }
         .alert("Match Reminder", isPresented: Binding(get: { prefs.problem != nil }, set: { if !$0 { prefs.problem = nil } })) {
             Button("OK") { prefs.problem = nil }
         } message: { Text(prefs.problem ?? "") }
@@ -112,36 +84,73 @@ struct FootballView: View {
         }
     }
 
-    @ViewBuilder
-    private func row(_ match: Match) -> some View {
-        let ranked = schedule.preferences.ranked(match, at: library.guide.clock, favorite: library.isFavorite)
-        VStack(spacing: 18) {
-            MatchLabel(match: ranked, clock: library.guide.clock, preferences: schedule.preferences)
-            HStack(spacing: 40) {
-                if let first = ranked.channels.first {
-                    Button {
-                        resume = .watch(match.id)
-                        library.watch(first, from: ranked.channels)
-                    } label: {
-                        Label("Watch · \(first.name)", systemImage: "play.fill").lineLimit(1)
+    private func filters(_ sections: [(title: String, matches: [Match])]) -> some View {
+        let prefs = schedule.preferences
+        return HStack(spacing: 20) {
+            ForEach(Period.allCases, id: \.self) { option in
+                let count = sections.filter { option == .all || option.section == $0.title }.reduce(0) { $0 + $1.matches.count }
+                Button { period = option } label: {
+                    HStack(spacing: 12) {
+                        if option == .live && count > 0 { Circle().fill(Theme.live).frame(width: 14, height: 14) }
+                        Text(option.rawValue)
+                        Text("\(count)").opacity(0.6).monospacedDigit()
                     }
-                    .focused($focus, equals: .watch(match.id))
                 }
-                Button(ranked.channels.count > 1 ? "Other Channels" : "Match Details") {
-                    resume = .channels(match.id)
-                    details = match
-                }
-                .focused($focus, equals: .channels(match.id))
-                .fixedSize()
+                .buttonStyle(ChipStyle(isOn: period == option))
+                .accessibilityAddTraits(period == option ? .isSelected : [])
             }
+            Spacer(minLength: 0)
+            Button {
+                if prefs.teams.isEmpty { showTeams = true } else { prefs.onlyMine.toggle() }
+            } label: { Label("My Teams", systemImage: prefs.onlyMine ? "star.fill" : "star") }
+                .buttonStyle(ChipStyle(isOn: prefs.onlyMine))
+                .accessibilityValue(prefs.onlyMine ? "On" : "Off")
+            Button { showTeams = true } label: { Label("Choose Teams", systemImage: "plus") }
+                .buttonStyle(ChipStyle())
+            Button { showOptions = true } label: { Image(systemName: "slider.horizontal.3") }
+                .buttonStyle(ChipStyle())
+                .accessibilityLabel("Football Settings")
         }
-        .padding(32)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 24))
         .focusSection()
     }
 
+    private func card(_ match: Match) -> some View {
+        let ranked = schedule.preferences.ranked(match, at: library.guide.clock, favorite: library.isFavorite)
+        return MatchCard(match: ranked, clock: library.guide.clock, preferences: schedule.preferences) {
+            guard let first = ranked.channels.first else { return }
+            resume = match.id
+            library.watch(first, from: ranked.channels)
+        } details: {
+            resume = match.id
+            details = match
+        }
+        .focused($focus, equals: match.id)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 30) {
+            Button { refreshCount += 1 } label: {
+                Label(schedule.isLoading ? "Refreshing…" : "Refresh", systemImage: "arrow.clockwise")
+            }
+            .buttonStyle(ChipStyle())
+            .disabled(schedule.isLoading)
+            Group {
+                if let problem = schedule.problem {
+                    Text("Refresh failed: \(problem)")
+                } else if let date = schedule.updatedAt {
+                    Text("From liveonsat.com, steingmo.github.io/pl and your provider's TV guide, read \(date.formatted(date: .abbreviated, time: .shortened)). \(schedule.waitingNote ?? "")")
+                }
+            }
+            .font(.caption2).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .focusSection()
+    }
+
+    private var emptyState: some View { emptyMessage.buttonStyle(ChipStyle()) }
+
     @ViewBuilder
-    private var emptyState: some View {
+    private var emptyMessage: some View {
         if schedule.isLoading || library.isLoading {
             ProgressView("Looking for matches…")
         } else if let problem = library.loadError ?? schedule.problem {
@@ -198,61 +207,6 @@ struct FootballView: View {
     }
 }
 
-private struct MatchLabel: View {
-    let match: Match
-    let clock: Date
-    let preferences: FootballPreferences
-
-    var body: some View {
-        let teams = match.teams
-        HStack(spacing: 20) {
-            VStack(alignment: .leading) {
-                if let start = match.start {
-                    Text(start.formatted(date: .omitted, time: .shortened)).monospacedDigit()
-                    if !Calendar.current.isDateInToday(start) {
-                        Text(start.formatted(.dateTime.month().day())).font(.caption)
-                    }
-                } else {
-                    Text("Time TBD")
-                }
-            }
-            .frame(width: 220, alignment: .leading)
-            VStack {
-                HStack {
-                    if let home = teams.first { initials(home) }
-                    Text(match.name).font(.headline).multilineTextAlignment(.center)
-                    if let away = teams.last { initials(away) }
-                }
-                if !match.detail.isEmpty {
-                    Text(match.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                if match.isOn(at: clock), let start = match.start, let stop = match.stop {
-                    ProgrammeBar(programme: Programme(id: match.id, title: "", summary: "", start: start, stop: stop),
-                                 date: clock)
-                        .frame(maxWidth: 600)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            HStack {
-                MatchBadges(preferences: preferences, match: match)
-                if match.isOn(at: clock) {
-                    Text("LIVE").font(.caption.bold()).foregroundStyle(.red)
-                }
-            }
-            .frame(width: 220, alignment: .trailing)
-        }
-    }
-
-    private func initials(_ team: String) -> some View {
-        let letters = team.split(separator: " ").prefix(2).compactMap(\.first)
-        return Text(String(letters).uppercased())
-            .font(.caption2.bold())
-            .frame(width: 62, height: 62)
-            .background(.white.opacity(0.14), in: Circle())
-            .accessibilityHidden(true)
-    }
-}
-
 /// The channels that show one match. In the player, up and down step through the same list.
 struct MatchChannels: View {
     @Environment(Library.self) private var library
@@ -283,41 +237,64 @@ struct MatchChannels: View {
     private func channelList(_ match: Match) -> some View {
         let prefs = library.football.preferences
         let ranked = prefs.ranked(match, at: library.guide.clock, favorite: library.isFavorite)
-        return ScrollViewReader { proxy in
-            List {
-                Section(match.name) {
+        let clock = library.guide.clock
+        return HStack(alignment: .top, spacing: 60) {
+            VStack(spacing: 30) {
+                Text(match.detail).font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
+                MatchFaces(match: match, clock: clock, badge: 130)
+                VStack(spacing: 18) {
                     if let first = ranked.channels.first {
                         Button {
                             resume = "watch"
                             library.watch(first, from: ranked.channels)
-                        } label: {
-                            Label("Watch · \(first.name)", systemImage: "play.fill")
-                        }
+                        } label: { Label("Watch", systemImage: "play.fill").frame(maxWidth: .infinity) }
                         .focused($focus, equals: "watch")
-                        .id("watch")
+                        .buttonStyle(ChipStyle(isOn: true))
                     }
-                    MatchActions(match: match, preferences: prefs, clock: library.guide.clock)
+                    MatchActions(match: match, preferences: prefs, clock: clock)
+                        .labelStyle(WideLabel())
+                        .buttonStyle(ChipStyle())
                 }
-                Section("All Channels") {
-                    ForEach(ranked.channels) { channel in
-                        let target = "channel:\(channel.id)"
-                        ChannelButton(channel: channel) {
-                            resume = target
-                            library.watch(channel, from: ranked.channels)
+            }
+            .foregroundStyle(.white)
+            .padding(40)
+            .frame(width: 680)
+            .background(match.colours, in: RoundedRectangle(cornerRadius: 36))
+            .focusSection()
+            ScrollViewReader { proxy in
+                List {
+                    Section {
+                        ForEach(ranked.channels) { channel in
+                            let target = "channel:\(channel.id)"
+                            ChannelButton(channel: channel) {
+                                resume = target
+                                library.watch(channel, from: ranked.channels)
+                            }
+                            .focused($focus, equals: target)
+                            .id(target)
                         }
-                        .focused($focus, equals: target)
-                        .id(target)
+                    } header: {
+                        Text("Channels, best first").foregroundStyle(.white.opacity(0.7)).padding(.bottom, 10)
                     }
                 }
+                .roomForFocus()
+                .task(id: library.watching == nil) {
+                    guard library.watching == nil, let target = resume else { return }
+                    resume = nil
+                    if target != "watch" { proxy.scrollTo(target) }
+                    await Task.yield()
+                    focus = target
+                }
             }
-            .roomForFocus()
-            .task(id: library.watching == nil) {
-                guard library.watching == nil, let target = resume else { return }
-                resume = nil
-                proxy.scrollTo(target)
-                await Task.yield()
-                focus = target
-            }
+            .focusSection()
         }
+        .defaultFocus($focus, "watch")
+        .background(Backdrop())
+    }
+}
+
+private struct WideLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 14) { configuration.icon; configuration.title }.frame(maxWidth: .infinity)
     }
 }

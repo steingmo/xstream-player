@@ -10,6 +10,7 @@ struct SettingsView: View {
     @AppStorage(BackupChannel.key) private var useBackupChannel = true
     @AppStorage(DisplayMatcher.key) private var matchFrameRate = true
     @AppStorage(PlaybackPrefs.audioLangKey) private var audioLang = ""
+    @AppStorage(HomeView.startOnChannelsKey) private var startOnChannels = false
 
     var body: some View {
         @Bindable var player = library.player
@@ -40,6 +41,13 @@ struct SettingsView: View {
                     NavigationLink("TV Guide") { GuideSettings() }
                 }
                 if let account = library.accountInfo { accountSection(account) }
+
+                Section("Start") {
+                    Picker("Open Zaplivo On", selection: $startOnChannels) {
+                        Text("Home").tag(false)
+                        Text("Channels").tag(true)
+                    }
+                }
 
                 Section("About") {
                     LabeledContent("Version", value: Self.version)

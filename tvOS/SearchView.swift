@@ -41,7 +41,10 @@ struct SearchView: View {
                     Section("Football") {
                         ForEach(matches) { match in
                             NavigationLink(value: match) {
-                                HStack(spacing: 32) {
+                                HStack(spacing: 28) {
+                                    HStack(spacing: -12) {
+                                        ForEach(match.teams, id: \.self) { TeamBadge(team: $0, size: 62) }
+                                    }
                                     FixtureTime(match: match, clock: library.guide.clock)
                                     VStack(alignment: .leading) {
                                         Text(match.name).font(.headline).lineLimit(1)
