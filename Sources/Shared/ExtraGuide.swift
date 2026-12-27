@@ -25,6 +25,16 @@ struct CountryGuide: Sendable {
         return words.filter { $0 != "HDR" }.map { $0 == "SPORTS" ? "SPORT" : String($0) }.joined()
     }
 
+    /// Among stations that differ only in quality, such as "Sky Sports F1" and "Sky Sports F1 UHD",
+    /// the one without the extra words. Nil when that doesn't settle it.
+    func plainest(of ids: Set<String>) -> String? {
+        if ids.count == 1 { return ids.first }
+        let lengths = ids.map { id in (id: id, words: Channel.words(stations[id]?.name ?? "").count) }
+        guard let least = lengths.map(\.words).min() else { return nil }
+        let shortest = lengths.filter { $0.words == least }
+        return shortest.count == 1 ? shortest[0].id : nil
+    }
+
     init(data: Data, country: String, fetched: Date, now: Date) throws {
         self.fetched = fetched
         for (id, name) in XMLTV.channels(data) {
@@ -83,7 +93,7 @@ struct GuideIndex: Sendable {
         for (code, guide) in countries where region == nil || region == code {
             let name = CountryGuide.normalized(channel.name, country: code)
             guard let ids = guide.byName[name] else { continue }
-            guard found == nil, ids.count == 1, let id = ids.first else { return nil }
+            guard found == nil, let id = guide.plainest(of: ids) else { return nil }
             found = guide.stations[id]
         }
         return found
@@ -104,13 +114,32 @@ struct GuideIndex: Sendable {
         return results
     }
 
+    /// The parts of a programme that the provider's own guide leaves empty. The two often disagree
+    /// on when a match starts, as one counts the build-up, and dropping it all left a hole there.
+    private static func gaps(in programme: Programme, around taken: [Programme]) -> [Programme] {
+        let clashes = taken.filter { $0.start < programme.stop && programme.start < $0.stop }
+        guard !clashes.isEmpty else { return [programme] }
+        var parts: [Programme] = []
+        var start = programme.start
+        func add(until stop: Date) {
+            guard stop.timeIntervalSince(start) >= 5 * 60 else { return }   // only a small disagreement
+            parts.append(Programme(id: "\(programme.id):\(start.timeIntervalSince1970)", title: programme.title,
+                                   summary: programme.summary, start: start, stop: stop))
+        }
+        for clash in clashes {
+            add(until: clash.start)
+            start = max(start, clash.stop)
+        }
+        add(until: programme.stop)
+        return parts
+    }
+
     func programmes(_ channel: Channel, source: Source.ID, primary: [Programme], now: Date) -> [Programme] {
         guard let station = station(channel, source: source),
               let extra = countries[station.country]?.listings[station.xmlID.lowercased()] else { return primary }
-        let additions = extra.filter { p in
-            p.stop > now && !primary.contains { $0.start < p.stop && p.start < $0.stop }
-        }
-        if primary.isEmpty { return additions }
+        if primary.isEmpty { return extra.filter { $0.stop > now } }
+        let taken = primary.sorted { $0.start < $1.start }
+        let additions = extra.filter { $0.stop > now }.flatMap { Self.gaps(in: $0, around: taken) }
         return (primary + additions).filter { $0.stop > now }.sorted { $0.start < $1.start }
     }
 }

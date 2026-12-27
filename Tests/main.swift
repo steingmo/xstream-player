@@ -556,6 +556,24 @@ assert(extraIndex.station(live("y", "DK: TV3 HD"), source: guideSource)?.xmlID =
 let provider = Programme(id: "primary", title: "Provider", summary: "", start: kickOff, stop: kickOff+7200)
 assert(extraIndex.programmes(plus, source: guideSource, primary: [provider], now: kickOff).map(\.title) == ["Provider", "News"])
 assert(extraIndex.programmes(unlabelled, source: guideSource, primary: [], now: kickOff).first?.summary == "Live & direct")
+// "F1" and "F1 UHD" are one station in two qualities; "F1 HD" and "F1 UHD" leave nothing to choose by.
+func stations(_ names: [String]) throws -> GuideIndex {
+    let list = names.enumerated().map { "<channel id=\"s\($0.offset)\"><display-name>UK - \($0.element)</display-name></channel>" }.joined()
+    let xml = "<tv>\(list)<programme start=\"20261226150000 +0000\" stop=\"20261226170000 +0000\" channel=\"s0\"><title>Race</title></programme></tv>"
+    return GuideIndex(countries: ["UK": try CountryGuide(data: Data(xml.utf8), country: "UK", fetched: kickOff, now: kickOff)])
+}
+let f1 = live("f1", "Sky Sports F1")
+let plainStations = try stations(["Sky Sports F1 UHD", "Sky Sports F1"])
+let tiedStations = try stations(["Sky Sports F1 UHD", "Sky Sports F1 HD"])
+assert(plainStations.station(f1, source: guideSource)?.xmlID == "s1")
+assert(tiedStations.station(f1, source: guideSource) == nil)
+// Where the two overlap, the other guide still fills the time the provider leaves empty.
+let match = extraIndex.programmes(plus, source: guideSource, primary: [], now: kickOff)[0]
+let late = Programme(id: "late", title: "Provider", summary: "", start: match.start + 1800, stop: match.stop - 1800)
+let filled = extraIndex.programmes(plus, source: guideSource, primary: [late], now: kickOff)
+assert(filled.prefix(3).map(\.title) == [match.title, "Provider", match.title])
+assert(filled[0].stop == late.start && filled[2].start == late.stop && filled[2].stop == match.stop)
+assert(Set(filled.map(\.id)).count == filled.count)
 assert(extraIndex.broadcasts(for: [plus], source: guideSource).first?.channelKey == Broadcast.key(for: plus))
 let unknownStation = live("m", "Unknown")
 extraIndex.overrides[GuideIndex.key(unknownStation, guideSource)] = "DK:tv3plus.dk"
