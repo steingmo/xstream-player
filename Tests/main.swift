@@ -508,6 +508,16 @@ func sameTeam(_ a: String, _ b: String) -> Bool { TeamNames.isSame(TeamNames.wor
 assert(sameTeam("Man Utd", "Manchester United") && sameTeam("Nott'm Forest", "Nottingham Forest") && sameTeam("Spurs", "Tottenham Hotspur"))
 assert(sameTeam("Brighton", "Brighton & Hove Albion") && sameTeam("FC København", "Copenhagen") && !sameTeam("Man City", "Man Utd"))
 
+let clubURLs = PremierLeagueCrests.clubs.compactMap { PremierLeagueCrests.url(for: $0.name) }
+assert(Set(clubURLs).count == 20)
+for (team, code) in [("Man Utd", 1), ("Manchester City FC", 43), ("Spurs", 6), ("Nott’m Forest", 17),
+                     ("Brighton", 36), ("Newcastle", 4), ("AFC Bournemouth", 91), ("Coventry", 9)] {
+    assert(PremierLeagueCrests.url(for: team)?.lastPathComponent == "t\(code)@x2.png")
+}
+for team in ["United", "City", "Liverpool Montevideo", "Barcelona", "West Ham United", "KÍ"] {
+    assert(PremierLeagueCrests.url(for: team) == nil)
+}
+
 let withFixtures = FootballFinder.matches(
     [on("sky", "Manchester United – Nottingham Forest", after: -45), on("tv3", "Live Premier League", after: -30)],
     fixtures: season, channels: [live("1", "UK: Sky Sports 5 HD", epg: "sky"), live("2", "Sky Sports Main Event"), live("3", "TV3", epg: "tv3")])

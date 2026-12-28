@@ -139,14 +139,18 @@ struct ChannelArt: View {
 
 // MARK: Teams
 
-/// A shield in the club's colours. The fixture lists carry no crests.
+/// Keep the club-coloured shield for teams without a downloaded crest.
 struct TeamBadge: View {
     let team: String
     var size: CGFloat = 96
 
     var body: some View {
+        ClubCrest(team: team, size: size) { shield }
+    }
+
+    private var shield: some View {
         let look = TeamLook.of(team)
-        Text(look.code)
+        return Text(look.code)
             .font(.system(size: size * 0.3, weight: .heavy, design: .rounded))
             .minimumScaleFactor(0.6)
             .lineLimit(1)

@@ -21,7 +21,10 @@ struct FootballOptions: View {
                     }
                     ForEach(preferences.teams, id: \.self) { name in
                         Button { preferences.toggle(name) } label: {
-                            Label("Unfollow \(name)", systemImage: "star.slash")
+                            HStack {
+                                ClubCrest(team: name, size: 22) { EmptyView() }
+                                Label("Unfollow \(name)", systemImage: "star.slash")
+                            }
                         }
                     }
                 }

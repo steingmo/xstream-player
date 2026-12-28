@@ -232,3 +232,29 @@ enum TeamNames {
         !a.isEmpty && !b.isEmpty && (a.isSubset(of: b) || b.isSubset(of: a))
     }
 }
+
+/// 2026/27 Premier League club codes from fantasy.premierleague.com/api/bootstrap-static/.
+/// Match complete names only: "United" and "City" are ambiguous.
+enum PremierLeagueCrests {
+    static let clubs: [(code: Int, name: String, aliases: [String])] = [
+        (3, "Arsenal", []), (7, "Aston Villa", []), (91, "Bournemouth", []),
+        (94, "Brentford", []), (36, "Brighton & Hove Albion", ["Brighton"]),
+        (8, "Chelsea", []), (9, "Coventry City", ["Coventry"]), (31, "Crystal Palace", []),
+        (11, "Everton", []), (54, "Fulham", []), (88, "Hull City", ["Hull"]),
+        (40, "Ipswich Town", ["Ipswich"]), (2, "Leeds United", ["Leeds"]),
+        (14, "Liverpool", []), (43, "Manchester City", []), (1, "Manchester United", []),
+        (4, "Newcastle United", ["Newcastle"]), (17, "Nottingham Forest", []),
+        (6, "Tottenham Hotspur", ["Tottenham"]), (56, "Sunderland", [])
+    ]
+
+    private static let urls: [Set<String>: URL] = {
+        var result: [Set<String>: URL] = [:]
+        for club in clubs {
+            let url = URL(string: "https://resources.premierleague.com/premierleague/badges/100/t\(club.code)@x2.png")
+            for name in [club.name] + club.aliases { result[TeamNames.words(name)] = url }
+        }
+        return result
+    }()
+
+    static func url(for team: String) -> URL? { urls[TeamNames.words(team)] }
+}

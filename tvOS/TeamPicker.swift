@@ -7,10 +7,7 @@ struct TeamPicker: View {
     @State private var query = ""
 
     // Offer teams even before the first fixture download succeeds.
-    private static let suggestions = [
-        "Arsenal", "Barcelona", "Bayern Munich", "Chelsea", "Liverpool",
-        "Manchester City", "Manchester United", "Real Madrid", "Tottenham",
-    ]
+    private static let suggestions = PremierLeagueCrests.clubs.map(\.name) + ["Barcelona", "Bayern Munich", "Real Madrid"]
 
     var body: some View {
         let preferences = schedule.preferences

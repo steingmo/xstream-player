@@ -121,3 +121,36 @@ struct LogoImage: View {
         }
     }
 }
+
+/// Reuse one decoded size across the fixture list, search, team picker and large match cards.
+struct ClubCrest<Fallback: View>: View {
+    let team: String
+    let size: CGFloat
+    @ViewBuilder let fallback: () -> Fallback
+    @State private var loaded: (url: URL, image: PlatformImage)?
+
+    var body: some View {
+        if let url = PremierLeagueCrests.url(for: team) {
+            Group {
+                if let image = loaded?.url == url ? loaded?.image : LogoCache.shared.cached(for: url, maxPixelSize: 206) {
+                    #if os(macOS)
+                    Image(nsImage: image).resizable().scaledToFit()
+                    #else
+                    Image(uiImage: image).resizable().scaledToFit()
+                    #endif
+                } else {
+                    fallback()
+                }
+            }
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+            .task(id: url) {
+                if let image = await LogoCache.shared.image(for: url, maxPixelSize: 206), !Task.isCancelled {
+                    loaded = (url, image)
+                }
+            }
+        } else {
+            fallback()
+        }
+    }
+}

@@ -155,7 +155,18 @@ private struct MatchRow: View {
                     .frame(minWidth: 40, alignment: .leading)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(match.name).lineLimit(1)
+                HStack(spacing: 4) {
+                    let sides = match.teams
+                    if sides.count == 2 && sides.contains(where: { PremierLeagueCrests.url(for: $0) != nil }) {
+                        ClubCrest(team: sides[0], size: 18) { EmptyView() }
+                        Text(sides[0]).lineLimit(1)
+                        Text("–").foregroundStyle(.secondary)
+                        ClubCrest(team: sides[1], size: 18) { EmptyView() }
+                        Text(sides[1]).lineLimit(1)
+                    } else {
+                        Text(match.name).lineLimit(1)
+                    }
+                }
                 Text(match.subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
