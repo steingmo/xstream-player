@@ -69,7 +69,8 @@ struct PortalSchedule: Sendable {
                     id: "\(code):\(Int(event.start.timeIntervalSince1970)):\(event.title)", title: event.title,
                     summary: event.category, start: event.start, stop: min(usual, next ?? usual)))
                 if let match = FootballFinder.broadcast(channelKey: code, start: event.start, stop: usual, title: event.title,
-                                                        categories: [Self.competition(event.category)]) {
+                                                        categories: [Self.competition(event.category)],
+                                                        isLive: true) {
                     broadcasts.append(match)
                 }
             }

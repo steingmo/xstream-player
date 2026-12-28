@@ -16,6 +16,8 @@ final class FootballSchedule {
 
     private nonisolated static let maxAge: TimeInterval = 6 * 3600
     private nonisolated static let window: TimeInterval = 48 * 3600
+    /// Finished fixtures tell a replay from the match, even where the guide calls both live.
+    private nonisolated static let past: TimeInterval = 4 * 86400
     private nonisolated static let maxChannelsAsked = 150
 
     private(set) var matches: [Match] = []
@@ -118,7 +120,8 @@ final class FootballSchedule {
             do {
                 var guideMatches = try await Self.download(server)
                 if Task.isCancelled { return }
-                if await Self.pair(guideMatches, [], channels).allSatisfy({ $0.start == nil }) {
+                let keys = Set(guideMatches.map(\.channelKey))
+                if !channels.contains(where: { $0.epgID.map(keys.contains) ?? false }) {
                     // A guide that doesn't fit the channels.
                     guideMatches = await askChannels(channels, server: server, guide: guide)
                 }
@@ -161,7 +164,7 @@ final class FootballSchedule {
             extraBroadcasts = extra
             guideRevision = revision
         }
-        let from = Date().addingTimeInterval(-3 * 3600), to = Date().addingTimeInterval(Self.window)
+        let from = Date().addingTimeInterval(-Self.past), to = Date().addingTimeInterval(Self.window)
         let near = (await FixtureStore.shared.fixtures + fixtures).filter { $0.kickOff > from && $0.kickOff < to }
         portalRevision = guide?.portalRevision ?? 0
         let result = await Self.pair(broadcasts + extraBroadcasts + (guide?.portalBroadcasts ?? []), near, channels)
@@ -196,7 +199,7 @@ final class FootballSchedule {
               (response as? HTTPURLResponse)?.statusCode == 200 else { return [] }
         return await Task.detached(priority: .userInitiated) {
             let to = Date().addingTimeInterval(7 * 86400)
-            return PremierLeaguePage.parse(String(decoding: data, as: UTF8.self)).filter { $0.kickOff > Date() - 3 * 3600 && $0.kickOff < to }
+            return PremierLeaguePage.parse(String(decoding: data, as: UTF8.self)).filter { $0.kickOff > Date() - past && $0.kickOff < to }
         }.value
     }
 

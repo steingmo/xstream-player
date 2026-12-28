@@ -422,6 +422,7 @@ check(football("Handball Champions League: Kiel v Barcelona"), nil)
 check(football("Championship Rugby: Bath v Exeter"), nil)
 check(football("Australia v England", "The Ashes, fourth Test.", category: "Cricket"), nil)
 check(football("Kramer vs. Kramer", "Drama from 1979.", category: "Film"), nil)
+check(football("Premier League: Liverpool v Chelsea"), "Liverpool – Chelsea/Premier League")   // not "Live"
 check(football("Football Focus"), nil)
 check(football("Arsenal v Chelsea Replay", "Premier League"), nil)
 
@@ -431,9 +432,9 @@ func live(_ id: String, _ name: String, group: String = "UK| SPORTS", epg: Strin
 let sports = [live("1", "UK: Sky Sports HD", epg: "sky"), live("2", "UK: Sky Sports FHD", epg: "sky"),
               live("3", "DK: TV3 Sport", epg: "tv3"), live("4", "EPL 01: Arsenal vs Brighton @ 15:00"),
               live("5", "EPL 02: Leeds vs Everton 15:00"), live("6", "PPV: Fury vs Joshua")]
-func on(_ channel: String, _ name: String, after minutes: Double, detail: String = "") -> Broadcast {
+func on(_ channel: String, _ name: String, after minutes: Double, detail: String = "", isLive: Bool = true) -> Broadcast {
     Broadcast(channelKey: channel, name: name, detail: detail, start: kickOff.addingTimeInterval(minutes * 60),
-              stop: kickOff.addingTimeInterval(minutes * 60 + 7200))
+              stop: kickOff.addingTimeInterval(minutes * 60 + 7200), isLive: isLive)
 }
 let matches = FootballFinder.matches([on("tv3", "FC Arsenal – Brighton", after: 30, detail: "Premier League"),
                                       on("sky", "Arsenal – Brighton", after: 0), on("gone", "Leeds – Everton", after: 0),
@@ -523,6 +524,26 @@ let withFixtures = FootballFinder.matches(
     fixtures: season, channels: [live("1", "UK: Sky Sports 5 HD", epg: "sky"), live("2", "Sky Sports Main Event"), live("3", "TV3", epg: "tv3")])
 assert(withFixtures.count == 1 && withFixtures[0].start == kickOff && withFixtures[0].name == "Man Utd – Nott'm Forest")
 assert(Set(withFixtures[0].channels.map(\.id)) == ["live-1", "live-2"], "\(withFixtures[0].channels)")
+
+// Replays look like any other match in most guides, so only fixtures and what is marked live count.
+func saysLive(_ title: String, _ subtitle: String = "", _ summary: String = "") -> Bool? {
+    FootballFinder.broadcast(channelKey: "x", start: kickOff, stop: kickOff.addingTimeInterval(7200), title: title,
+                             subtitle: subtitle, summary: summary, categories: ["Football"])?.isLive
+}
+assert(saysLive("Live: Arsenal v Chelsea") == true && saysLive("Arsenal v Chelsea") == false)
+assert(saysLive("Premier League", "Arsenal v Chelsea ᴸᶦᵛᵉ") == true && saysLive("Arsenal - Chelsea, direkte") == true)
+assert(saysLive("Premier League", "", "Live action as Leeds United v Everton meet.") == true)
+assert(saysLive("Liverpool v Chelsea", "", "Relive the match.") == false)
+check(football("EFL: Bolton Wanderers v Burnley ᴸᶦᵛᵉ"), "Bolton Wanderers – Burnley/EFL")
+let replays = FootballFinder.matches(
+    [on("sky", "Man Utd – Nottingham Forest", after: -15, isLive: false),       // the fixture itself
+     on("tv3", "Man Utd – Nottingham Forest", after: 300, isLive: false),       // and shown again
+     on("tv3", "Man Utd – Nottingham Forest", after: 900),                      // still called live
+     on("sky", "Man Utd – Nottingham Forest", after: 890, isLive: false),       // beside one that isn't
+     on("tv3", "HB – KÍ", after: 1200), on("tv3", "Lecce – Inter", after: 0, isLive: false), on("tv3", "HB – KÍ", after: 600)],
+    fixtures: season, channels: [live("1", "Sport 1", epg: "sky"), live("2", "Sport 2", epg: "tv3")])
+assert(replays.map(\.name) == ["Man Utd – Nott'm Forest", "HB – KÍ"], "\(replays.map(\.name))")
+assert(replays[0].channels.map(\.id) == ["live-1"])
 
 // Both fixture sites can contribute different channels even without a single guide entry.
 let otherListing = Fixture(home: "Manchester United", away: "Nottingham Forest", competition: "Premier League",

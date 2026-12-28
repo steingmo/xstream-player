@@ -108,7 +108,7 @@ struct GuideIndex: Sendable {
                   let games = countries[station.country]?.football[station.xmlID.lowercased()] else { continue }
             for game in games {
                 results.append(Broadcast(channelKey: Broadcast.key(for: channel), name: game.name,
-                                         detail: game.detail, start: game.start, stop: game.stop))
+                                         detail: game.detail, start: game.start, stop: game.stop, isLive: game.isLive))
             }
         }
         return results

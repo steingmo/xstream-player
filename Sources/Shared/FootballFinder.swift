@@ -8,6 +8,8 @@ struct Broadcast: Codable, Equatable, Sendable {
     let detail: String
     let start: Date
     let stop: Date
+    /// Whether the guide itself says so. Most guides list replays exactly like the match itself.
+    var isLive: Bool
 
     static func key(for channel: Channel) -> String { "channel:\(channel.id)" }
 }
@@ -69,6 +71,13 @@ enum FootballFinder {
         "highlight", "replay", "repeat", "classic", "rewind", "review", "preview", "magazine", "genudsend", "reprise",
         "wiederholung", "resume", "sammendrag", "zusammenfassung", "best of", "greatest", "documentary", "goals", "(r)",
     ]
+    /// How guides say that a match is shown as it is played.
+    private static let liveWords = [
+        "live", "direkt", "en direct", "diretta", "ao vivo", "em direto", "na zywo", "uzivo", "v zivo", "canli",
+        "beint", "beinlei", "прямая трансляция",
+    ]
+    /// Some portals write it in small raised letters after the title.
+    private static let raisedLive = "ᴸᶦᵛᵉ"
     private static let notTeams = [
         "live", "studio", "news", "show", "round", "runde", "spieltag", "matchday", "jornada", "journee", "season",
         "episode", "part", "final", "semi", "group", "week", "the", "football", "soccer", "sport", "sports", "today",
@@ -80,8 +89,12 @@ enum FootballFinder {
     }
 
     static func broadcast(channelKey: String, start: Date, stop: Date, title: String, subtitle: String = "",
-                          summary: String = "", categories: [String] = [], isRepeat: Bool = false) -> Broadcast? {
+                          summary: String = "", categories: [String] = [], isRepeat: Bool = false,
+                          isLive: Bool = false) -> Broadcast? {
         guard !isRepeat, stop.timeIntervalSince(start) >= minimumLength else { return nil }
+        let isRaised = title.contains(raisedLive) || subtitle.contains(raisedLive)
+        let title = isRaised ? withoutRaisedLive(title) : title
+        let subtitle = isRaised ? withoutRaisedLive(subtitle) : subtitle
         let summary = String(summary.prefix(300))
         let teams = teams(in: title) ?? teams(in: subtitle) ?? teams(in: summary)
         let titleWords = teams == nil ? Words(title) : nil
@@ -104,7 +117,13 @@ enum FootballFinder {
 
         let name = teams.map { "\($0.home) – \($0.away)" } ?? title
         return Broadcast(channelKey: channelKey, name: name, detail: competition ?? (teams == nil ? subtitle : ""),
-                         start: start, stop: stop)
+                         start: start, stop: stop,
+                         isLive: isLive || isRaised || Words("\(title) \(subtitle)").contains(anyOf: liveWords)
+                             || summaryWords.text.hasPrefix("live "))
+    }
+
+    private static func withoutRaisedLive(_ text: String) -> String {
+        text.replacingOccurrences(of: raisedLive, with: "").trimmingCharacters(in: .whitespaces)
     }
 
     /// Folded text to look words up in. Short ones have to be whole words, so "nba" isn't found
@@ -202,7 +221,7 @@ enum FootballFinder {
 
     private static func team(_ words: [Substring]) -> String? {
         var words = words
-        if let first = words.first, fold(String(first)).hasPrefix("live") { words.removeFirst() }
+        if let first = words.first, fold(String(first)).filter(\.isLetter) == "live" { words.removeFirst() }
         var name = words.joined(separator: " ")
         let foldedName = fold(name)
         if let prefix = foldedCompetitions.first(where: { foldedName.hasPrefix($0.folded + " ") }) {
@@ -227,6 +246,7 @@ enum FootballFinder {
         var stop: Date?
         var channels: [Channel]
         var isFixture = false
+        var isLive = false
 
         init(name: String, detail: String, start: Date?, stop: Date?, channels: [Channel]) {
             let sides = name.components(separatedBy: " – ").map(TeamNames.words)
@@ -239,13 +259,16 @@ enum FootballFinder {
             self.channels = channels
         }
 
+        var isWomens: Bool { detail == "WSL" || detail.localizedCaseInsensitiveContains("women") }
+
         func isSameMatch(as other: Draft) -> Bool {
             if away.isEmpty || other.away.isEmpty { return name == other.name }
             return TeamNames.isSame(home, other.home) && TeamNames.isSame(away, other.away)
         }
     }
 
-    /// Puts fixtures and guide together with the channels, soonest match first.
+    /// Puts fixtures and guide together with the channels, soonest match first. A match only the
+    /// guide knows of has to be marked as live there, or the list fills up with replays.
     static func matches(_ broadcasts: [Broadcast], fixtures: [Fixture] = [], channels: [Channel]) -> [Match] {
         var byKey: [String: [Channel]] = [:]
         let wanted = Set(broadcasts.map(\.channelKey))
@@ -267,6 +290,7 @@ enum FootballFinder {
                               start: fixture.kickOff, stop: fixture.kickOff.addingTimeInterval(matchLength),
                               channels: fixture.channels.flatMap { matcher?.channels(named: $0) ?? [] })
             draft.isFixture = true
+            draft.isLive = true
             if let i = drafts.firstIndex(where: {
                 abs($0.start!.timeIntervalSince(fixture.kickOff)) <= 45 * 60 && $0.isSameMatch(as: draft)
             }) {
@@ -277,10 +301,16 @@ enum FootballFinder {
                 drafts.append(draft)
             }
         }
+        func isShownBefore(_ draft: Draft) -> Bool {
+            !draft.away.isEmpty && drafts.contains {
+                $0.isLive && $0.isWomens == draft.isWomens && $0.isSameMatch(as: draft)
+            }
+        }
         for broadcast in broadcasts.sorted(by: { $0.start < $1.start }) {
             guard let found = byKey[broadcast.channelKey] else { continue }
-            let draft = Draft(name: broadcast.name, detail: broadcast.detail, start: broadcast.start,
+            var draft = Draft(name: broadcast.name, detail: broadcast.detail, start: broadcast.start,
                               stop: broadcast.stop, channels: found)
+            draft.isLive = broadcast.isLive
             // Channels start their coverage of the same match at different times.
             if let i = drafts.lastIndex(where: { other in
                 guard let start = other.start, let stop = other.stop else { return false }
@@ -290,13 +320,17 @@ enum FootballFinder {
                 return isNear && other.isSameMatch(as: draft)
             }) {
                 drafts[i].channels += found
+                // Some guides leave "live" on the replays too, but nobody plays the same match twice.
+                if draft.isLive && !isShownBefore(draft) { drafts[i].isLive = true }
                 if !drafts[i].isFixture { drafts[i].stop = max(drafts[i].stop!, broadcast.stop) }
                 if drafts[i].detail.isEmpty { drafts[i].detail = broadcast.detail }
             } else if !draft.away.isEmpty || fixtures.isEmpty {
+                if isShownBefore(draft) { draft.isLive = false }
                 // With fixtures at hand, "Live Premier League" without teams only repeats one of them.
                 drafts.append(draft)
             }
         }
+        drafts.removeAll { !$0.isLive }
         for draft in named {
             if let i = drafts.firstIndex(where: { $0.isSameMatch(as: draft) }) {
                 drafts[i].channels += draft.channels

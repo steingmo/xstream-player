@@ -23,7 +23,8 @@ handoff to VLC whenever you want it.
   or hand any stream off to VLC with one click — or set VLC as your default player
   from the toolbar
 - **Football** — the ball above the channel list shows the matches on now and in the next two
-  days, each with the channels in your list that show it. Fixtures come from
+  days, each with the channels in your list that show it. Replays are left out: a match has to be
+  in a fixture list or marked as live in the guide. Fixtures come from
   [liveonsat.com](https://liveonsat.com), [steingmo.github.io/pl](https://steingmo.github.io/pl/)
   and your portal's guide. Open a match to follow either team, set a macOS notification
   5, 10 or 15 minutes before kick-off, or play the first ranked channel with *Watch*.
