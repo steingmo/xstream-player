@@ -96,7 +96,7 @@ struct BrowseView: View {
     private var channelList: some View {
         let channels = library.channelsInGroup
         if channels.isEmpty {
-            emptyState
+            NoChannels()
         } else {
             ScrollViewReader { proxy in
                 List(channels) { channel in
@@ -155,9 +155,13 @@ struct BrowseView: View {
             }
         }
     }
+}
 
-    @ViewBuilder
-    private var emptyState: some View {
+/// What stands in for the channels when there are none.
+struct NoChannels: View {
+    @Environment(Library.self) private var library
+
+    var body: some View {
         if library.isLoading {
             ProgressView("Loading channels…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -244,7 +248,6 @@ struct ChannelButton: View {
     @Environment(Library.self) private var library
     let channel: Channel
     let action: () -> Void
-    @State private var mapping = false
 
     var body: some View {
         Button(action: action) {
@@ -253,28 +256,47 @@ struct ChannelButton: View {
         }
         .buttonStyle(RowStyle())
         .listRowBackground(Color.clear)
-        .sheet(isPresented: $mapping) {
-            if let source = library.selectedID { GuideMapping(channel: channel, source: source) }
-        }
-        .contextMenu {
-            if !channel.id.hasPrefix("vod-") {
-                Button("Match TV Guide") { mapping = true }
+        .channelMenu(channel, isRecent: library.group == ChannelIndex.recentsGroup)
+    }
+}
+
+extension View {
+    /// What holding the select button on a channel offers.
+    func channelMenu(_ channel: Channel, isRecent: Bool = false) -> some View {
+        modifier(ChannelMenu(channel: channel, isRecent: isRecent))
+    }
+}
+
+private struct ChannelMenu: ViewModifier {
+    @Environment(Library.self) private var library
+    let channel: Channel
+    let isRecent: Bool
+    @State private var mapping = false
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $mapping) {
+                if let source = library.selectedID { GuideMapping(channel: channel, source: source) }
             }
-            Button {
-                library.toggleFavorite(channel)
-            } label: {
-                library.isFavorite(channel)
-                    ? Label("Remove from Favorites", systemImage: "star.slash")
-                    : Label("Add to Favorites", systemImage: "star")
-            }
-            if library.group == ChannelIndex.recentsGroup {
-                Button(role: .destructive) {
-                    library.removeRecent(channel)
+            .contextMenu {
+                if !channel.id.hasPrefix("vod-") {
+                    Button("Match TV Guide") { mapping = true }
+                }
+                Button {
+                    library.toggleFavorite(channel)
                 } label: {
-                    Label("Remove from Recent", systemImage: "trash")
+                    library.isFavorite(channel)
+                        ? Label("Remove from Favorites", systemImage: "star.slash")
+                        : Label("Add to Favorites", systemImage: "star")
+                }
+                if isRecent {
+                    Button(role: .destructive) {
+                        library.removeRecent(channel)
+                    } label: {
+                        Label("Remove from Recent", systemImage: "trash")
+                    }
                 }
             }
-        }
     }
 }
 
@@ -336,7 +358,9 @@ struct ChannelLabel: View {
 struct ProgrammeBar: View {
     let programme: Programme
     let date: Date
-    var fill = AnyShapeStyle(Theme.brand)
+    /// The look's own colour when nil.
+    var fill: AnyShapeStyle?
+    @AppStorage(Look.key) private var look = Look.classic
 
     var body: some View {
         let total = max(programme.stop.timeIntervalSince(programme.start), 1)
@@ -344,7 +368,7 @@ struct ProgrammeBar: View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 Capsule().fill(.white.opacity(0.25))
-                Capsule().fill(fill).frame(width: geo.size.width * done)
+                Capsule().fill(fill ?? (look == .simple ? AnyShapeStyle(.white) : AnyShapeStyle(Theme.brand))).frame(width: geo.size.width * done)
             }
         }
         .frame(height: 6)

@@ -14,52 +14,8 @@ struct SettingsView: View {
     @AppStorage(HomeView.startOnChannelsKey) private var startOnChannels = false
 
     var body: some View {
-        @Bindable var player = library.player
         NavigationStack {
-            Form {
-                Section("Languages") {
-                    languagePicker("Audio", selection: $audioLang)
-                    Toggle("Show Subtitles Automatically", isOn: $autoSubtitles)
-                    languagePicker("Subtitles", selection: $subtitleLang)
-                }
-
-                Section {
-                    Toggle("Automatic Backup Channel", isOn: $useBackupChannel)
-                    Toggle("Match Frame Rate", isOn: $matchFrameRate)
-                    ChoiceRow("Aspect Ratio", $player.aspectMode, AspectMode.allCases.map { ($0, $0.label) })
-                    NavigationLink("Advanced") { advancedSettings }
-                } header: {
-                    Text("Playback")
-                } footer: {
-                    Text("Automatic Backup Channel tries another quality if live TV freezes. To match frame rates, also enable Match Frame Rate in Apple TV Settings under Video and Audio → Match Content.")
-                }
-
-                Section {
-                    NavigationLink("Sports") { SportsSettings(preferences: library.football.preferences) }
-                    NavigationLink("TV Guide") { GuideSettings() }
-                }
-
-                serverSection
-                backupSection
-                if let account = library.accountInfo { accountSection(account) }
-
-                Section {
-                    ChoiceRow("Look", $look, Look.allCases.map { ($0, $0.title) })
-                } header: {
-                    Text("Appearance")
-                } footer: {
-                    Text("Simple fills the home page with one thing to watch and moves the menu to the side.")
-                }
-
-                Section("Start") {
-                    ChoiceRow("Open Zaplivo On", $startOnChannels, [(false, "Home"), (true, "Channels")])
-                }
-
-                Section("About") {
-                    LabeledContent("Version", value: Self.version)
-                    NavigationLink("Open-Source Licenses") { LicensesView() }
-                }
-            }
+            if look == .simple { topics.settingsPage("Settings", icon: "gearshape.fill") } else { everything }
         }
         .onChange(of: [audioLang, subtitleLang, String(autoSubtitles)]) {
             library.player.syncPreferencesFromDefaults()
@@ -76,6 +32,115 @@ struct SettingsView: View {
             Button("Remove", role: .destructive) { library.delete(source) }
             Button("Cancel", role: .cancel) {}
         }
+    }
+
+    /// Classic: one long page.
+    private var everything: some View {
+        Form {
+            languageSection
+            playbackSection
+            Section {
+                NavigationLink("Sports") { sportsSettings }
+                NavigationLink("TV Guide") { guideSettings }
+            }
+            serverSection
+            backupSection
+            if let account = library.accountInfo { accountSection(account) }
+            lookSection
+            startSection
+            aboutSection
+        }
+    }
+
+    /// Simple: a short list of topics, each with a page of its own.
+    private var topics: some View {
+        Form {
+            topic("Languages", icon: "captions.bubble") { Form { languageSection } }
+            topic("Playback", icon: "play.rectangle") { Form { playbackSection } }
+            topic("Sports", icon: "trophy", value: library.football.preferences.sports.count.formatted()) {
+                SportsSettings(preferences: library.football.preferences)
+            }
+            topic("TV Guide", icon: "calendar.day.timeline.left") { GuideSettings() }
+            topic("Servers", icon: "server.rack", value: library.currentSource?.name ?? "") {
+                Form {
+                    serverSection
+                    if let account = library.accountInfo { accountSection(account) }
+                }
+            }
+            topic("iCloud Backup", icon: "icloud", value: library.cloud.isAutomatic ? "On" : "Off") { Form { backupSection } }
+            topic("Appearance", icon: "paintbrush", value: look.title) {
+                Form {
+                    lookSection
+                    startSection
+                }
+            }
+            topic("About", icon: "info.circle", value: Self.version) { Form { aboutSection } }
+        }
+    }
+
+    private func topic<Page: View>(_ title: String, icon: String, value: String = "", @ViewBuilder page: @escaping () -> Page) -> some View {
+        NavigationLink {
+            page().settingsPage(title, icon: icon)
+        } label: {
+            LabeledContent { Text(value) } label: { Label(title, systemImage: icon) }
+        }
+    }
+
+    // MARK: Sections
+
+    private var languageSection: some View {
+        Section("Languages") {
+            languagePicker("Audio", selection: $audioLang)
+            Toggle("Show Subtitles Automatically", isOn: $autoSubtitles)
+            languagePicker("Subtitles", selection: $subtitleLang)
+        }
+    }
+
+    private var playbackSection: some View {
+        @Bindable var player = library.player
+        return Section {
+            Toggle("Automatic Backup Channel", isOn: $useBackupChannel)
+            Toggle("Match Frame Rate", isOn: $matchFrameRate)
+            ChoiceRow("Aspect Ratio", $player.aspectMode, AspectMode.allCases.map { ($0, $0.label) })
+            NavigationLink("Advanced") { advancedSettings }
+        } header: {
+            Text("Playback")
+        } footer: {
+            Text("Automatic Backup Channel tries another quality if live TV freezes. To match frame rates, also enable Match Frame Rate in Apple TV Settings under Video and Audio → Match Content.")
+        }
+    }
+
+    private var lookSection: some View {
+        Section {
+            ChoiceRow("Look", $look, Look.allCases.map { ($0, $0.title) })
+        } header: {
+            Text("Appearance")
+        } footer: {
+            Text("Simple fills the screen with one thing to watch on Home, Channels and Sports, and moves the menu to the side.")
+        }
+    }
+
+    private var startSection: some View {
+        Section("Start") {
+            ChoiceRow("Open Zaplivo On", $startOnChannels, [(false, "Home"), (true, "Channels")])
+        }
+    }
+
+    private var aboutSection: some View {
+        Section("About") {
+            LabeledContent("Version", value: Self.version)
+            NavigationLink("Open-Source Licenses") {
+                LicensesView().settingsPage("Open-Source Licenses", icon: "doc.text")
+            }
+        }
+    }
+
+    private var sportsSettings: some View {
+        SportsSettings(preferences: library.football.preferences).settingsPage("Sports", icon: "trophy")
+    }
+
+    private var guideSettings: some View {
+        GuideSettings().settingsPage("TV Guide", icon: "calendar.day.timeline.left")
     }
 
     private var advancedSettings: some View {
@@ -98,6 +163,7 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Advanced")
+        .settingsPage("Advanced", icon: "slider.horizontal.3")
     }
 
     private var serverSection: some View {
@@ -203,6 +269,41 @@ struct SettingsView: View {
     }
 }
 
+extension View {
+    /// In the simple look, a large title and symbol beside the rows. Nothing in the classic one.
+    fileprivate func settingsPage(_ title: String, icon: String) -> some View {
+        modifier(SettingsPage(title: title, icon: icon))
+    }
+}
+
+private struct SettingsPage: ViewModifier {
+    @AppStorage(Look.key) private var look = Look.classic
+    let title: String
+    let icon: String
+
+    func body(content: Content) -> some View {
+        if look == .simple {
+            HStack(alignment: .top, spacing: 80) {
+                VStack(alignment: .leading, spacing: 36) {
+                    Image(systemName: icon)
+                        .font(.system(size: 110, weight: .semibold))
+                        .frame(width: 240, height: 240)
+                        .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 54))
+                        .accessibilityHidden(true)
+                    Text(title).font(.system(size: 72, weight: .heavy)).lineLimit(3).minimumScaleFactor(0.6)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                .frame(width: 560, alignment: .leading)
+                .padding(.top, 230)
+                content.scrollClipDisabled().frame(maxWidth: .infinity)
+            }
+            .toolbar(.hidden, for: .navigationBar)
+        } else {
+            content
+        }
+    }
+}
+
 /// A row that opens a page of choices. A Picker does the same, but on tvOS 27 its page is empty.
 private struct ChoiceRow<Value: Hashable>: View {
     let title: String
@@ -250,6 +351,7 @@ private struct ChoiceList<Value: Hashable>: View {
         }
         .defaultFocus($focus, selection)
         .navigationTitle(title)
+        .settingsPage(title, icon: "checklist")
     }
 }
 

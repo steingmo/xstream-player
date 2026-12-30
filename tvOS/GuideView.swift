@@ -15,6 +15,7 @@ struct GuideView: View {
     private static let ahead: TimeInterval = 48 * 3600
 
     @Environment(Library.self) private var library
+    @AppStorage(Look.key) private var look = Look.classic
     @State private var group: String?
     @State private var channels: [Channel] = []
     @State private var marker = Date()
@@ -45,7 +46,7 @@ struct GuideView: View {
                 }
             }
         }
-        .padding(.horizontal, 24)
+        .padding(.horizontal, look == .simple ? 10 : 24)
         .onChange(of: library.indexVersion, initial: true) {
             if let group, categories.contains(group) { return }
             group = !library.favoriteChannels.isEmpty ? ChannelIndex.favoritesGroup
@@ -94,15 +95,17 @@ struct GuideView: View {
     private var details: some View {
         if let channel = channels.first(where: { $0.id == (focus ?? last) }) ?? channels.first {
             let cell = GuideGrid.cell(at: time, in: library.guide.programmes(channel))
+            let isOn = cell.programme.map { $0.start <= now && now < $0.stop } ?? false
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 16) {
+                    if look == .simple && isOn { Circle().fill(Theme.live).frame(width: 16, height: 16) }
                     Text(channel.name).lineLimit(1)
                     if let programme = cell.programme {
                         Text(programme.timeSpan).monospacedDigit().foregroundStyle(.secondary).fixedSize()
                     }
                 }
                 .font(.caption.weight(.semibold))
-                Text(cell.programme?.title ?? "No information").font(.title3.bold()).lineLimit(1)
+                Text(cell.programme?.title ?? "No information").font(look == .simple ? .system(size: 56, weight: .heavy) : .title3.bold()).lineLimit(1)
                 Text(cell.programme?.summary ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
         }

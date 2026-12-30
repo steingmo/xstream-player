@@ -157,6 +157,9 @@ every six hours, and only when the page is open.
 a menu at the side and a Home page led by your team's match, the last channel and what is on now.
 Its posters come from the TV guides of the countries chosen under *TV Guide*, where they have
 any.
+Channels shows the highlighted channel across the top, with the categories and channels under it, and
+Back goes from deep in the list up to the categories. Sports opens with the matches that are on.
+Search shows its results as cards, and Settings is a short list of topics with a page each.
 
 *Settings ▸ Sports* in Zaplivo adds handball, darts, ice hockey, basketball and tennis to the
 page, which then shows a button for each. These come only from the guides: your provider's own

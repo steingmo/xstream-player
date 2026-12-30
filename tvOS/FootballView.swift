@@ -10,6 +10,7 @@ struct FootballView: View {
     }
 
     @Environment(Library.self) private var library
+    @AppStorage(Look.key) private var look = Look.classic
     @State private var refreshCount = 0
     @State private var refreshed = 0
     @State private var showTeams = false
@@ -43,22 +44,14 @@ struct FootballView: View {
         NavigationStack {
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 34) {
-                        filters(sections)
-                        if schedule.preferences.sports.count > 1 { sportFilter }
-                        ForEach(visible, id: \.title) { section in
-                            Text(section.title).font(.headline)
-                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 36), count: 3), spacing: 36) {
-                                ForEach(section.matches) { card($0).id($0.id) }
-                            }
-                            .focusSection()
-                        }
-                        if visible.isEmpty { emptyState.frame(maxWidth: .infinity, minHeight: 620) } else { footer }
+                    if look == .simple {
+                        SimpleMatchPage(matches: featured(sections), details: $details) { rows(sections, visible) }
+                    } else {
+                        VStack(alignment: .leading, spacing: 34) { rows(sections, visible) }.padding(24)
                     }
-                    .padding(.vertical, 24)
-                    .padding(.horizontal, 24)
                 }
                 .scrollClipDisabled()
+                .ignoresSafeArea(edges: look == .simple ? .all : [])
                 .task(id: library.watching == nil && details == nil) {
                     guard library.watching == nil, details == nil, let id = resume else { return }
                     resume = nil
@@ -85,6 +78,44 @@ struct FootballView: View {
             await schedule.update(source: library.currentSource, channels: library.index.channels,
                                   guide: library.guide, force: force)
         }
+    }
+
+    @ViewBuilder
+    private func rows(_ sections: [(title: String, matches: [Match])], _ visible: [(title: String, matches: [Match])]) -> some View {
+        filters(sections)
+        if schedule.preferences.sports.count > 1 { sportFilter }
+        ForEach(visible, id: \.title) { section in
+            Text(section.title).font(.headline)
+            if look == .simple && period == .all {
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: 40) {
+                        ForEach(section.matches) { card($0).frame(width: 520).id($0.id) }
+                    }
+                    .padding(.vertical, 20)
+                }
+                .scrollClipDisabled()
+                .focusSection()
+            } else {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 36), count: 3), spacing: 36) {
+                    ForEach(section.matches) { card($0).id($0.id) }
+                }
+                .focusSection()
+            }
+        }
+        if visible.isEmpty { emptyState.frame(maxWidth: .infinity, minHeight: 620) } else { footer }
+    }
+
+    /// What is on, then what comes next, with my teams first in both.
+    private func featured(_ sections: [(title: String, matches: [Match])]) -> [Match] {
+        let clock = library.guide.clock
+        let near = sections.flatMap(\.matches).filter {
+            !$0.channels.isEmpty && ($0.start ?? .distantFuture) < clock.addingTimeInterval(24 * 3600)
+        }
+        let live = near.filter { $0.isOn(at: clock) }, next = near.filter { !$0.isOn(at: clock) }
+        let ordered = [live, next].flatMap { list in
+            list.filter(schedule.preferences.follows) + list.filter { !schedule.preferences.follows($0) }
+        }
+        return Array(ordered.prefix(5))
     }
 
     /// Plays the match picked on the Home Screen, or lists its channels before it is on. When the

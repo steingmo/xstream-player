@@ -9,6 +9,8 @@ enum Theme {
     static let live = Color(hex: 0xFF2D55)
     static let card = Color.white.opacity(0.08)
     static let brand = LinearGradient(colors: [blue, violet, magenta], startPoint: .leading, endPoint: .trailing)
+    /// What marks something as switched on or chosen.
+    static func accent(_ look: Look) -> AnyShapeStyle { look == .simple ? AnyShapeStyle(.white.opacity(0.38)) : AnyShapeStyle(brand) }
     /// Light enough for dark logos and dark enough for white ones.
     static let plate = LinearGradient(colors: [Color(hex: 0x5A6288), Color(hex: 0x383E5E)],
                                       startPoint: .top, endPoint: .bottom)
@@ -78,6 +80,7 @@ struct ChipStyle: ButtonStyle {
     private struct Chip: View {
         @Environment(\.isFocused) private var focused
         @Environment(\.isEnabled) private var enabled
+        @AppStorage(Look.key) private var look = Look.classic
         let configuration: Configuration
         let isOn: Bool
 
@@ -90,7 +93,7 @@ struct ChipStyle: ButtonStyle {
                 .frame(minHeight: 66)
                 .background {
                     if focused { Capsule().fill(.white) }
-                    else if isOn { Capsule().fill(Theme.brand) }
+                    else if isOn { Capsule().fill(Theme.accent(look)) }
                     else { Capsule().fill(.white.opacity(0.12)) }
                 }
                 .opacity(enabled ? 1 : 0.4)
@@ -132,14 +135,14 @@ struct ChannelArt: View {
             .accessibilityHidden(true)
     }
 
-    /// "UK: Sky Sports Main Event HD" → "SSM", "BBC One HD" → "BBC"
+    /// "UK: Sky Sports Main Event HD" → "SSM", "BBC One HD" → "BBC", "Channel 10" → "C10"
     static func letters(_ name: String) -> String {
         let bare = name.split(separator: ":", maxSplits: 1).last.map(String.init) ?? name
         let words = bare.split { !$0.isLetter && !$0.isNumber }
         guard let first = words.first else { return "TV" }
         if (3...4).contains(first.count), first == first.uppercased(), first.contains(where: \.isLetter) { return String(first) }
         return words.count == 1 ? first.prefix(3).uppercased()
-            : String(words.prefix(3).compactMap(\.first)).uppercased()
+            : words.prefix(3).map { $0.allSatisfy(\.isNumber) ? String($0) : String($0.prefix(1)) }.joined().uppercased()
     }
 }
 

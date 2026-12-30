@@ -99,7 +99,7 @@ struct RootView: View {
             ForEach(look == .simple ? TVTab.sideMenu : TVTab.topMenu, id: \.self) { item in
                 page(item)
                     // Clear of the side menu's button at the top left.
-                    .safeAreaPadding(.top, look == .simple && item != .home ? 30 : 0)
+                    .safeAreaPadding(.top, look == .simple && [.guide, .search].contains(item) ? 30 : 0)
                     .focused($inPage)
                     .tabItem { label(item) }
                     .tag(item)
@@ -121,7 +121,8 @@ struct RootView: View {
         switch item {
         case .home:
             if look == .simple { SimpleHomeView(tab: $tab) } else { HomeView(tab: $tab) }
-        case .channels: BrowseView()
+        case .channels:
+            if look == .simple { SimpleChannelsView() } else { BrowseView() }
         case .guide: GuideView()
         case .football: FootballView()
         case .search: SearchView()

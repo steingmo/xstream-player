@@ -91,7 +91,7 @@ struct SimpleHomeView: View {
                                 MatchCard(match: ranked, clock: clock, preferences: schedule.preferences) {
                                     library.watch(match)
                                 } details: { details = match }
-                                .frame(width: 540)
+                                .frame(width: 520)
                             }
                         }
                     }
@@ -174,6 +174,31 @@ struct SimpleHomeView: View {
             .scrollClipDisabled()
         }
         .focusSection()
+    }
+}
+
+/// The matches to leaf through at the top of Sports, over the rows.
+struct SimpleMatchPage<Rows: View>: View {
+    let matches: [Match]
+    @Binding var details: Match?
+    @ViewBuilder let rows: () -> Rows
+    @State private var chosen: String?
+
+    var body: some View {
+        let features = matches.map(Feature.match)
+        let index = features.firstIndex { $0.id == chosen } ?? 0
+        VStack(alignment: .leading, spacing: 34) {
+            if !features.isEmpty {
+                Hero(features: features, index: index, details: $details) { chosen = features[$0].id }
+            }
+            rows()
+        }
+        .padding(.horizontal, 90)
+        .padding(.top, features.isEmpty ? 150 : 0)
+        .padding(.bottom, 80)
+        .background(alignment: .top) {
+            if !features.isEmpty { HeroBackdrop(feature: features[index]) }
+        }
     }
 }
 
@@ -408,9 +433,11 @@ private struct MatchBackdrop: View {
     }
 }
 
-private struct ChannelBackdrop: View {
+struct ChannelBackdrop: View {
     let channel: Channel
     let picture: URL?
+    /// Leaves the lower half free.
+    var isCompact = false
     @State private var art: HeroArt?
 
     var body: some View {
@@ -426,18 +453,18 @@ private struct ChannelBackdrop: View {
             HeroBackdrop.shade
             if let poster = art?.poster {
                 Image(uiImage: poster).resizable().scaledToFill()
-                    .frame(width: 374, height: 560)
+                    .frame(width: isCompact ? 220 : 374, height: isCompact ? 330 : 560)
                     .clipShape(RoundedRectangle(cornerRadius: 22))
                     .shadow(color: .black.opacity(0.6), radius: 40, y: 24)
-                    .padding(.top, 110)
+                    .padding(.top, isCompact ? 50 : 110)
                     .padding(.trailing, 150)
             } else {
-                LogoImage(url: channel.logo, width: 480, height: 300,
-                          placeholderFont: .system(size: 170, weight: .heavy, design: .rounded),
+                LogoImage(url: channel.logo, width: isCompact ? 360 : 480, height: isCompact ? 220 : 300,
+                          placeholderFont: .system(size: isCompact ? 130 : 170, weight: .heavy, design: .rounded),
                           placeholder: ChannelArt.letters(channel.name))
                     .foregroundStyle(.white.opacity(0.9))
                     .shadow(color: .white.opacity(0.25), radius: 30)   // for a black logo
-                    .padding(.top, 170)
+                    .padding(.top, isCompact ? 120 : 170)
                     .padding(.trailing, 150)
             }
         }
@@ -525,12 +552,12 @@ private struct PosterCard: View {
         }
         .buttonStyle(.borderless)
         .focused($focused)
-        .contextMenu { FavoriteButton(channel: showing.channel) }
+        .channelMenu(showing.channel)
         .accessibilityLabel("\(showing.programme.title), \(showing.channel.name)")
     }
 }
 
-private struct LogoPoster: View {
+struct LogoPoster: View {
     let url: URL?
 
     var body: some View {
@@ -543,26 +570,15 @@ private struct LogoPoster: View {
     }
 }
 
-private struct FavoriteButton: View {
-    @Environment(Library.self) private var library
-    let channel: Channel
-
-    var body: some View {
-        Button { library.toggleFavorite(channel) } label: {
-            library.isFavorite(channel) ? Label("Remove from Favorites", systemImage: "star.slash")
-                : Label("Add to Favorites", systemImage: "star")
-        }
-    }
-}
-
 struct ChannelCircle: View {
     let channel: Channel
+    var isRecent = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) { EmptyView() }
             .buttonStyle(Circular(channel: channel))
-            .contextMenu { FavoriteButton(channel: channel) }
+            .channelMenu(channel, isRecent: isRecent)
             .accessibilityLabel(channel.name)
     }
 

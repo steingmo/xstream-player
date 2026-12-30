@@ -3,6 +3,7 @@ import SwiftUI
 /// Pick teams by their badges. Typing narrows the grid, and any other name can be added too.
 struct TeamPicker: View {
     let schedule: FootballSchedule
+    @AppStorage(Look.key) private var look = Look.classic
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
 
@@ -74,7 +75,7 @@ struct TeamPicker: View {
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity)
             .frame(height: 214)
-            .background(followed ? AnyShapeStyle(Theme.brand.opacity(0.75)) : AnyShapeStyle(.clear))
+            .background(followed ? AnyShapeStyle(Theme.accent(look).opacity(0.75)) : AnyShapeStyle(.clear))
             .overlay(alignment: .topTrailing) {
                 Image(systemName: followed ? "star.fill" : "star")
                     .font(.callout)
