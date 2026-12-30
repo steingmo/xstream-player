@@ -174,7 +174,7 @@ final class WebAdmin {
         do {
             switch (request.method, request.path) {
             case ("GET", "/api/servers"):
-                return .json(library.sources.map { WebServer($0, isOn: library.isOn($0)) })
+                return .json(library.sources.map { WebServer($0, current: $0.id == library.selectedID, sports: library.isInSports($0)) })
             case ("POST", "/api/servers"):
                 let form = try decode(WebServerForm.self, request)
                 let existing = form.id == nil ? nil : try source(form.id!)
@@ -185,9 +185,12 @@ final class WebAdmin {
             case ("POST", "/api/delete"):
                 library.delete(try source(try decode(Target.self, request).id))
                 return .json(true)
-            case ("POST", "/api/switch"):
+            case ("POST", "/api/select"):
+                library.select(try source(try decode(Target.self, request).id).id)
+                return .json(true)
+            case ("POST", "/api/sports"):
                 let choice = try decode(Switch.self, request)
-                library.setOn(choice.on, try source(choice.id).id)
+                library.setInSports(choice.on, try source(choice.id).id)
                 return .json(true)
             case ("POST", "/api/categories"):
                 return try await categories(of: try source(try decode(Target.self, request).id))

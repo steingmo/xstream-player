@@ -5,7 +5,7 @@ struct SearchView: View {
     private struct Key: Hashable {
         let query: String
         let indexVersion: Int
-        let servers: Set<Source.ID>
+        let source: Source.ID?
     }
 
     @Environment(Library.self) private var library
@@ -17,7 +17,7 @@ struct SearchView: View {
 
     private var trimmed: String { query.trimmingCharacters(in: .whitespaces) }
     private var key: Key {
-        Key(query: trimmed, indexVersion: library.indexVersion, servers: library.enabledIDs)
+        Key(query: trimmed, indexVersion: library.indexVersion, source: library.selectedID)
     }
 
     private var fixtures: [Match] {

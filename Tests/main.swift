@@ -398,7 +398,7 @@ assert(WebRequest.parse(Data(repeating: 65, count: WebRequest.maxHeader + 1)) ==
 
 let portal = Source(name: "Home", kind: .xtream(Server(host: "http://a.example", username: "u", password: "secret")))
 let link = Source(name: "List", kind: .m3u(path: "http://b.example/get?password=secret"))
-let page = String(decoding: try! JSONEncoder().encode([WebServer(portal, isOn: true), WebServer(link, isOn: false)]), as: UTF8.self)
+let page = String(decoding: try! JSONEncoder().encode([WebServer(portal, current: true, sports: true), WebServer(link, current: false, sports: true)]), as: UTF8.self)
 assert(!page.contains("secret"), page)                              // credentials never reach the browser
 
 var form = WebServerForm(id: nil, name: " ", type: "xtream", address: "http://c.example", username: "v")
@@ -865,22 +865,23 @@ do {
     let copy = try JSONDecoder().decode(Channel.self, from: try JSONEncoder().encode(make("live-1", "BBC", "News", epg: "bbc.uk")))
     assert(copy == make("live-1", "BBC", "News", epg: "bbc.uk"))
 
-    let store = [a.uuidString: ["BBC", "Sky"], b.uuidString: ["TNT", "BBC"], UUID().uuidString: ["Gone"]]
-    let order = [Recents.key(b, "BBC"), Recents.key(a, "Removed"), Recents.key(a, "Sky")]
-    assert(Recents.merged([a, b], from: store, order: order)
-        == [Recents.key(b, "BBC"), Recents.key(a, "Sky"), Recents.key(a, "BBC"), Recents.key(b, "TNT")])
-    assert(Recents.merged([a], from: store, order: order) == [Recents.key(a, "Sky"), Recents.key(a, "BBC")])
-
     let name = "xstream-servers-\(UUID())"
     let defaults = UserDefaults(suiteName: name)!
     defer { defaults.removePersistentDomain(forName: name) }
-    assert(EnabledServers.load([a, b], from: defaults) == [a] && EnabledServers.load([], from: defaults).isEmpty)
-    defaults.set(b.uuidString, forKey: EnabledServers.oldKey)
-    assert(EnabledServers.load([a, b], from: defaults) == [b])                       // from an older version
-    EnabledServers.save([a, b], to: defaults)
-    assert(EnabledServers.load([a, b], from: defaults) == [a, b] && EnabledServers.load([b], from: defaults) == [b])
-    EnabledServers.save([], to: defaults)
-    assert(EnabledServers.load([a, b], from: defaults).isEmpty)                      // all off is a choice
+    assert(ServerChoice.selected([a, b], from: defaults) == a && ServerChoice.selected([], from: defaults) == nil)
+    assert(ServerChoice.sports([a, b], from: defaults) == [a] && ServerChoice.sports([], from: defaults).isEmpty)
+    ServerChoice.save(selected: b, to: defaults)
+    assert(ServerChoice.selected([a, b], from: defaults) == b && ServerChoice.selected([a], from: defaults) == a)
+    assert(ServerChoice.sports([a, b], from: defaults) == [b])                       // follows until some are chosen
+    ServerChoice.save(sports: [a, b], to: defaults)
+    assert(ServerChoice.sports([a, b], from: defaults) == [a, b] && ServerChoice.sports([b], from: defaults) == [b])
+    ServerChoice.save(selected: a, to: defaults)
+    assert(ServerChoice.sports([a, b], from: defaults) == [a, b])                    // showing another leaves Sports alone
+    ServerChoice.save(selected: nil, to: defaults)
+    ServerChoice.save(sports: [b], to: defaults)
+    assert(ServerChoice.selected([a, b], from: defaults) == b)                       // from build 24
+    ServerChoice.save(sports: [], to: defaults)
+    assert(ServerChoice.sports([a, b], from: defaults).isEmpty)                      // none is a choice
 }
 
 print("ok — \(cs.count) channels parsed, all checks passed")

@@ -190,11 +190,10 @@ sound or picture. *Match Frame Rate* switches the TV to the stream's frame rate,
 setting is on in the Apple TV's own Settings. With mpv, *Audio* in the player can also shift
 the sound earlier or later.
 
-Several servers can be on at the same time in Zaplivo: choose them under *Settings ▸ Servers* or
-beside the categories. Their channels become one list, categories of the same name are joined, and
-each channel shows which server it is from. Every server keeps its own hidden categories, favorites
-and recent channels, and one that doesn't answer leaves the others working. The Mac app shows one
-server at a time.
+Zaplivo shows the channels of one server at a time: switch under *Settings ▸ Servers* or beside the
+categories. Sports can look for matches on several servers at once and lists them together, with
+the server each channel is from. Choose those under *Settings ▸ Sports* or with the server button in
+Sports. One that doesn't answer leaves the others working.
 
 Servers can also be typed in from a computer or phone: *Settings ▸ Manage from a Computer or
 Phone* shows an address and a code. The page runs only while that screen is open, and never

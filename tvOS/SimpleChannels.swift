@@ -44,7 +44,7 @@ struct SimpleChannelsView: View {
             }
         }
         .fullScreenCover(isPresented: $isChoosing, onDismiss: focusCategory) { CategoryList().environment(library) }
-        .onChange(of: library.enabledIDs) { startOver() }
+        .onChange(of: library.selectedID) { startOver() }
         .onChange(of: library.group) { startOver() }
     }
 
@@ -126,7 +126,7 @@ struct SimpleChannelsView: View {
                 }
                 .ignoresSafeArea()
             }
-            .id(library.group)   // a new category starts at the top
+            .id(library.listID)   // a new list starts at the top, and isn't compared row by row with the old one
             .focusSection()
             // Back goes up to the categories, however far down the list is. From the first row it
             // opens the menu.
@@ -268,7 +268,6 @@ private struct HighlightText: View {
                 Text(now == nil ? channel.group : channel.name)
                 if let quality = channel.quality, !channel.nameShows(quality) { Text(quality.rawValue).opacity(0.7) }
                 if library.isFavorite(channel) { Image(systemName: "star.fill").accessibilityLabel("Favorite") }
-                if let server = library.serverName(of: channel) { Text(server).fontWeight(.medium).opacity(0.7) }
             }
             .font(.system(size: 29, weight: .bold))
             Text(now?.title ?? channel.name).font(.system(size: 48, weight: .heavy)).lineLimit(2).minimumScaleFactor(0.7)
@@ -304,9 +303,6 @@ struct MovieCard: View {
                 LogoPoster(url: channel.logo).hoverEffect(.highlight)
                 Text(channel.name).font(.system(size: 24, weight: .semibold)).lineLimit(2, reservesSpace: true)
                     .multilineTextAlignment(.center)
-                if let server = library.serverName(of: channel) {
-                    Text(server).font(.system(size: 20, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
-                }
             }
             .frame(width: 210)
         }
@@ -327,15 +323,10 @@ private struct CategoryList: View {
         NavigationStack {
             Form {
                 if library.sources.count > 1 {
-                    Section {
+                    Section("Servers") {
                         ForEach(library.sources) { source in
-                            // Stays open, as several can be on.
-                            row(source.name, isOn: library.isOn(source), closes: false) { library.toggle(source) }
+                            row(source.name, isOn: source.id == library.selectedID) { library.select(source.id) }
                         }
-                    } header: {
-                        Text("Servers")
-                    } footer: {
-                        Text("Several can be on at once. Their channels are shown together.")
                     }
                 }
                 Section("Categories") {
@@ -350,10 +341,10 @@ private struct CategoryList: View {
         .background(Color.black.ignoresSafeArea())
     }
 
-    private func row(_ title: String, isOn: Bool, closes: Bool = true, choose: @escaping () -> Void) -> some View {
+    private func row(_ title: String, isOn: Bool, choose: @escaping () -> Void) -> some View {
         Button {
             choose()
-            if closes { dismiss() }
+            dismiss()
         } label: {
             HStack {
                 Text(title)

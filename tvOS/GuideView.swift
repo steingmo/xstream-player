@@ -104,7 +104,6 @@ struct GuideView: View {
                 HStack(spacing: 16) {
                     if look == .simple && isOn { Circle().fill(Theme.live).frame(width: 16, height: 16) }
                     Text(channel.name).lineLimit(1)
-                    if let server = library.serverName(of: channel) { Text(server).foregroundStyle(.secondary).lineLimit(1) }
                     if let programme = cell.programme {
                         Text(programme.timeSpan).monospacedDigit().foregroundStyle(.secondary).fixedSize()
                     }

@@ -552,6 +552,7 @@ private struct ZapList: View {
     var body: some View {
         let expand = library.zapList.count <= 1 && !library.index.channels.isEmpty
         let channels = expand ? library.index.channels.filter { !$0.isSeries } : library.zapList
+        let namesServer = !expand && Set(channels.map(\.source)).count > 1
         ScrollViewReader { proxy in
             List(channels) { channel in
                 Button {
@@ -563,7 +564,7 @@ private struct ZapList: View {
                     onSelect()
                 } label: {
                     ChannelLabel(channel: channel, guide: library.guide, server: library.server(of: channel),
-                                 isFavorite: library.isFavorite(channel))
+                                 isFavorite: library.isFavorite(channel), namesServer: namesServer)
                 }
                 .buttonStyle(RowStyle())
                 .listRowBackground(Color.clear)

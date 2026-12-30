@@ -12,16 +12,20 @@ final class Library {
     }
 
     private(set) var sources = Store.load()
-    /// The servers that are on. Their channels are shown as one list.
-    private(set) var enabledIDs: Set<Source.ID> = []
+    /// The server whose channels are shown.
+    private(set) var selectedID: Source.ID?
+    /// The servers chosen for Sports, which looks for matches on all of them at once.
+    private var sportsIDs: Set<Source.ID> = []
+    /// The channels of the server that is shown.
     private(set) var index = ChannelIndex.empty
     /// Goes up whenever `index` is replaced; far cheaper to compare than the list itself.
     private(set) var indexVersion = 0
+    /// The channels of the servers in Sports, and a number that goes up when they change.
+    @ObservationIgnored private(set) var sportsChannels: [Channel] = []
+    private(set) var sportsVersion = 0
     private(set) var favoriteChannels: [Channel] = []
     private(set) var recentChannels: [Channel] = []
     private(set) var accounts: [Source.ID: AccountInfo] = [:]
-    /// How many channels each server adds to the list.
-    private(set) var counts: [Source.ID: Int] = [:]
     private(set) var loadingIDs: Set<Source.ID> = []
     private var problems: [Source.ID: String] = [:]
     private(set) var saveFailed = false
@@ -56,21 +60,21 @@ final class Library {
     let football = FootballSchedule()
     let player = PlayerController()
 
-    /// What each server that is on has sent, hidden categories included.
+    /// What each server in use has sent, hidden categories included.
     private var lists: [Source.ID: [Channel]] = [:]
     /// Where each channel name sits in the index, so Favorites and Recent never scan the list.
     /// By server and name, as both of them are saved.
     @ObservationIgnored private var positions: [String: [Int]] = [:]
     @ObservationIgnored private var buildCount = 0
+    @ObservationIgnored private var sportsBuildCount = 0
     @ObservationIgnored private var lastZap = Date.distantPast
     private var favorites = Favorites.load()
     private var recentsStore = Recents.load()
-    @ObservationIgnored private var recentsOrder = UserDefaults.standard.stringArray(forKey: Recents.orderKey) ?? []
     private var refreshCount = 0
     /// What the lists were downloaded with. A server that is here and unchanged is left alone.
     @ObservationIgnored private var loaded: [Source.ID: LoadKey.Part] = [:]
     @ObservationIgnored private var loadedRefresh = 0
-    /// The servers whose lists are in `index`.
+    /// The servers whose lists `index` and `sportsChannels` were made from.
     @ObservationIgnored private var indexedIDs: Set<Source.ID> = []
     @ObservationIgnored private var signingTask: Task<Void, Never>?
     @ObservationIgnored private var replayOnReturn = false
@@ -85,15 +89,25 @@ final class Library {
     @ObservationIgnored private var videoSuspended = false
 
     init() {
-        enabledIDs = EnabledServers.load(sources.map(\.id))
+        let ids = sources.map(\.id)
+        selectedID = ServerChoice.selected(ids)
+        sportsIDs = ServerChoice.sports(ids)
+        ServerChoice.save(sports: sportsIDs)   // so that it stays when another server is shown
     }
 
     // MARK: Sources
 
-    /// The servers that are on, in the order they were added.
-    var active: [Source] { sources.filter { enabledIDs.contains($0.id) } }
+    var currentSource: Source? { sources.first { $0.id == selectedID } }
 
-    func isOn(_ source: Source) -> Bool { enabledIDs.contains(source.id) }
+    /// The servers in Sports, in the order they were added. The only server there is always counts.
+    var sportsSources: [Source] { sources.count == 1 ? sources : sources.filter { sportsIDs.contains($0.id) } }
+
+    func isInSports(_ source: Source) -> Bool { sources.count == 1 || sportsIDs.contains(source.id) }
+
+    /// The servers whose lists are needed, the one that is shown first.
+    var inUse: [Source] {
+        (currentSource.map { [$0] } ?? []) + sportsSources.filter { $0.id != selectedID }
+    }
 
     func source(of channel: Channel) -> Source? { sources.first { $0.id == channel.source } }
 
@@ -102,28 +116,39 @@ final class Library {
         return nil
     }
 
-    /// What tells channels of the same name apart. Nil while only one server is on.
+    /// What tells the channels of a match apart. Nil while only one server is in use.
     func serverName(of channel: Channel) -> String? {
-        enabledIDs.count > 1 ? source(of: channel)?.name : nil
+        inUse.count > 1 ? source(of: channel)?.name : nil
     }
 
-    func setOn(_ isOn: Bool, _ id: Source.ID) {
-        if isOn { enabledIDs.insert(id) } else { enabledIDs.remove(id) }
-        EnabledServers.save(enabledIDs)
+    func select(_ id: Source.ID?) {
+        guard id != selectedID else { return }
+        selectedID = id
+        ServerChoice.save(selected: id)
+        if id.flatMap({ lists[$0] }) == nil {   // the other server's channels must not stand in for them
+            index = .empty
+            indexVersion += 1
+            positions = [:]
+            rebuildFavorites()
+            rebuildRecents()
+        }
+        Task { await rebuildShown() }
     }
 
-    /// The only server there is stays on.
-    func toggle(_ source: Source) {
-        if sources.count > 1 || !isOn(source) { setOn(!isOn(source), source.id) }
+    func setInSports(_ isIn: Bool, _ id: Source.ID) {
+        if isIn { sportsIDs.insert(id) } else { sportsIDs.remove(id) }
+        ServerChoice.save(sports: sportsIDs)
+        Task { await rebuildSports() }
     }
 
     func save(_ source: Source) {
         if let i = sources.firstIndex(where: { $0.id == source.id }) {
             sources[i] = source
-            if isOn(source) { Task { await rebuildIndex() } }
+            Task { await rebuildIndex() }
         } else {
             sources.append(source)
-            setOn(true, source.id)
+            setInSports(true, source.id)
+            select(source.id)
         }
         saveFailed = !Store.save(sources)
         backUpIfAutomatic()
@@ -133,13 +158,15 @@ final class Library {
         sources.removeAll { $0.id == source.id }
         saveFailed = !Store.save(sources)
         ChannelCache.remove(sourceID: source.id)
-        setOn(false, source.id)
-        turnOnFirstIfNeeded()
+        setInSports(false, source.id)
+        selectFirstIfNeeded()
         backUpIfAutomatic()
     }
 
-    private func turnOnFirstIfNeeded() {
-        if active.isEmpty, let first = sources.first { setOn(true, first.id) }
+    private func selectFirstIfNeeded() {
+        guard currentSource == nil else { return }
+        select(sources.first?.id)
+        if sportsSources.isEmpty, let first = sources.first { setInSports(true, first.id) }
     }
 
     // MARK: iCloud backup
@@ -156,7 +183,7 @@ final class Library {
         favorites.formUnion(backup.favorites)
         Favorites.save(favorites)
         cloud.markSeen()
-        turnOnFirstIfNeeded()
+        selectFirstIfNeeded()
         Task { await rebuildIndex() }
     }
 
@@ -178,28 +205,34 @@ final class Library {
             }
         }
 
-        let servers: [Part]
+        let servers: Set<Part>   // showing another one that is already here loads nothing
         let refresh: Int
     }
 
-    var loadKey: LoadKey { LoadKey(servers: active.map(LoadKey.Part.init), refresh: refreshCount) }
+    var loadKey: LoadKey { LoadKey(servers: Set(inUse.map(LoadKey.Part.init)), refresh: refreshCount) }
 
     func refresh() { refreshCount += 1 }
 
-    var isLoading: Bool { !loadingIDs.isEmpty }
+    /// The server that is shown is on its way.
+    var isLoading: Bool { selectedID.map(loadingIDs.contains) ?? false }
+    var isLoadingSports: Bool { sportsSources.contains { loadingIDs.contains($0.id) } }
 
-    var loadError: String? {
-        if active.isEmpty { return sources.isEmpty ? nil : "All servers are switched off." }
-        let found = active.compactMap { source in
-            problems[source.id].map { enabledIDs.count > 1 ? "\(source.name): \($0)" : $0 }
+    /// What is wrong with the server that is shown.
+    var loadError: String? { selectedID.flatMap { problems[$0] } }
+
+    /// What is wrong with the servers in Sports.
+    var sportsError: String? {
+        let chosen = sportsSources
+        let found = chosen.compactMap { source in
+            problems[source.id].map { chosen.count > 1 ? "\(source.name): \($0)" : $0 }
         }
         return found.isEmpty ? nil : found.joined(separator: "\n")
     }
 
-    /// Brings the lists in step with the servers that are on. Each is on its own, so one that
+    /// Brings the lists in step with the servers in use. Each is on its own, so one that
     /// doesn't answer leaves the others be.
     func load() async {
-        let sources = active
+        let sources = inUse
         if loadedRefresh != refreshCount {
             loadedRefresh = refreshCount
             loaded = [:]
@@ -297,34 +330,58 @@ final class Library {
         loadingIDs.remove(id)
     }
 
-    /// Filters, groups and sorts away from the main thread: with tens of thousands of
-    /// channels this takes long enough to freeze the remote.
-    private func rebuildIndex() async {
-        buildCount += 1
-        let build = buildCount
-        let servers = active.compactMap { source in
+    private func parts(_ sources: [Source]) -> [(id: Source.ID, channels: [Channel], filter: SourceFilter)] {
+        sources.compactMap { source in
             lists[source.id].map { (id: source.id, channels: $0, filter: source.filter ?? SourceFilter()) }
         }
-        let built = await Task.detached(priority: .userInitiated) {
-            let index = ChannelIndex(servers: servers)
+    }
+
+    /// After a list or a filter changed. What is shown goes first.
+    private func rebuildIndex() async {
+        let used = Set(lists.keys)
+        await rebuildShown()
+        await rebuildSports()
+        if !Task.isCancelled { indexedIDs = used }
+    }
+
+    /// Filters, groups and sorts away from the main thread: with tens of thousands of
+    /// channels this takes long enough to freeze the remote.
+    private func rebuildShown() async {
+        buildCount += 1
+        let build = buildCount
+        let shown = parts(currentSource.map { [$0] } ?? [])
+        let old = index.channels.first?.source == selectedID ? index : nil
+        let built = await Task.detached(priority: .userInitiated) { () -> (index: ChannelIndex, positions: [String: [Int]])? in
+            let index = ChannelIndex(servers: shown)
+            // Pages reading the list aren't woken when only another server's changed.
+            if let old, old.channels == index.channels, old.categoryGroups == index.categoryGroups { return nil }
             var positions: [String: [Int]] = Dictionary(minimumCapacity: index.channels.count)
-            var counts: [Source.ID: Int] = [:]
             for (i, channel) in index.channels.enumerated() {
                 guard let source = channel.source else { continue }
                 positions[Favorites.key(source, channel), default: []].append(i)
-                counts[source, default: 0] += 1
             }
-            return (index: index, positions: positions, counts: counts)
+            return (index, positions)
         }.value
-        guard build == buildCount else { return }   // a newer list or filter took over
+        guard build == buildCount, let built else { return }   // a newer list or filter took over, or nothing changed
         index = built.index
-        indexedIDs = Set(servers.map(\.id))
         indexVersion += 1
         positions = built.positions
-        counts = built.counts
         rebuildFavorites()
         rebuildRecents()
         if !categories.contains(group) { group = ChannelIndex.allGroup }
+    }
+
+    private func rebuildSports() async {
+        sportsBuildCount += 1
+        let build = sportsBuildCount
+        let sports = parts(sportsSources), old = sportsChannels
+        let built = await Task.detached(priority: .utility) { () -> [Channel]? in
+            let channels = ChannelIndex(servers: sports).channels
+            return channels == old ? nil : channels
+        }.value
+        guard build == sportsBuildCount, let built else { return }
+        sportsChannels = built
+        sportsVersion += 1
     }
 
     // MARK: Browsing
@@ -332,6 +389,9 @@ final class Library {
     var categories: [String] {
         [ChannelIndex.allGroup, ChannelIndex.favoritesGroup, ChannelIndex.recentsGroup] + index.categoryGroups
     }
+
+    /// Changes together with the channels when another server or category is shown.
+    var listID: String { "\(index.channels.first?.source?.uuidString ?? "")|\(group)" }
 
     var channelsInGroup: [Channel] {
         // Read only the list that is showing, so watching a channel (which reorders Recent)
@@ -343,7 +403,7 @@ final class Library {
         }
     }
 
-    /// Every category a server that is on has, hidden ones included, for the server editor.
+    /// Every category a server in use has, hidden ones included, for the server editor.
     func allGroups(of source: Source) -> [String] { Array(Set((lists[source.id] ?? []).map(\.group))) }
 
     /// An episode is a favorite, and remembered, as its series.
@@ -378,17 +438,17 @@ final class Library {
     }
 
     private func rebuildRecents() {
-        recentChannels = Recents.merged(active.map(\.id), from: recentsStore, order: recentsOrder)
-            .compactMap { positions[$0]?.first.map { index.channels[$0] } }
+        recentChannels = selectedID.map { id in
+            (recentsStore[id.uuidString] ?? []).compactMap { name in
+                positions["\(id.uuidString)|\(name)"]?.first.map { index.channels[$0] }
+            }
+        } ?? []
     }
 
     private func recordRecent(_ channel: Channel) {
         guard let source = channel.source else { return }
         Recents.record(source, channelName: channel.savedName, in: &recentsStore)
         Recents.save(recentsStore)
-        let key = Recents.key(source, channel.savedName)
-        recentsOrder = Array(([key] + recentsOrder.filter { $0 != key }).prefix(100))
-        UserDefaults.standard.set(recentsOrder, forKey: Recents.orderKey)
         rebuildRecents()
     }
 
@@ -626,9 +686,13 @@ final class Library {
 
     private func switchToBackup() async -> Bool {
         guard let channel = watching else { return false }
-        let channels = index.channels
+        // Within the servers the list on screen is from: one, or all in Sports for a match.
+        let servers = Set((zapList + [channel]).compactMap(\.source))
+        let shown = selectedID, own = index.channels, others = sportsChannels
         let found = await Task.detached(priority: .userInitiated) {
-            BackupChannel.candidates(for: channel, in: channels)
+            let channels = (shown.map(servers.contains) ?? false ? own : [])
+                + others.filter { $0.source != shown && $0.source.map(servers.contains) ?? false }
+            return BackupChannel.candidates(for: channel, in: channels)
         }.value
         guard !Task.isCancelled, watching?.id == channel.id else { return false }
         let now = Date()

@@ -50,7 +50,7 @@ struct SettingsView: View {
                 SportsSettings(preferences: library.football.preferences)
             }
             topic("TV Guide", icon: "calendar.day.timeline.left") { GuideSettings() }
-            topic("Servers", icon: "server.rack", value: library.active.count == 1 ? library.active[0].name : "\(library.active.count) of \(library.sources.count) on") {
+            topic("Servers", icon: "server.rack", value: library.currentSource?.name ?? "") {
                 Form {
                     serverSection
                     accountSections
@@ -160,7 +160,7 @@ struct SettingsView: View {
         Section {
             ForEach(library.sources) { source in
                 Button {
-                    library.toggle(source)
+                    library.select(source.id)
                 } label: {
                     HStack {
                         VStack(alignment: .leading) {
@@ -168,7 +168,7 @@ struct SettingsView: View {
                             Text(source.kindLabel).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        if library.isOn(source) { Image(systemName: "checkmark") }
+                        if source.id == library.selectedID { Image(systemName: "checkmark") }
                     }
                 }
                 .contextMenu {
@@ -176,8 +176,8 @@ struct SettingsView: View {
                     Button(role: .destructive) { deleting = source } label: { Label("Remove", systemImage: "trash") }
                 }
             }
-            ForEach(library.active) { source in
-                Button("Edit \(source.name)") { editing = source }
+            if let current = library.currentSource {
+                Button("Edit \(current.name)") { editing = current }
             }
             Button("Add a Server") { editing = .blank }
             Button("Manage from a Computer or Phone") { library.isManaging = true }
@@ -190,7 +190,7 @@ struct SettingsView: View {
                 Text("Apple TV couldn't save your servers, so they will be gone after you close the app.")
                     .foregroundStyle(.red)
             } else {
-                Text("Several servers can be on at once, and their channels are shown together. Hold the select button on a server to edit or remove it.")
+                Text(library.sources.count > 1 ? "The server with the checkmark is the one Channels shows. Sports can look for matches on several: choose them under Sports. Hold the select button on a server to edit or remove it." : "Hold the select button on a server to edit or remove it.")
             }
         }
     }
@@ -238,13 +238,13 @@ struct SettingsView: View {
     }
 
     private var accountSections: some View {
-        ForEach(library.active) { source in
+        ForEach(library.inUse) { source in
             if let account = library.accounts[source.id] { accountSection(account, of: source) }
         }
     }
 
     private func accountSection(_ account: AccountInfo, of source: Source) -> some View {
-        Section(library.active.count > 1 ? "Subscription · \(source.name)" : "Subscription") {
+        Section(library.inUse.count > 1 ? "Subscription · \(source.name)" : "Subscription") {
             LabeledContent("Status", value: account.isTrial ? "\(account.status) (trial)" : account.status)
             if let expires = account.expiresAt {
                 LabeledContent("Expires", value: expires.formatted(date: .long, time: .omitted))
@@ -375,11 +375,32 @@ private struct ChoiceList<Value: Hashable>: View {
     }
 }
 
+/// The servers whose matches are put together in Sports. Nothing to choose with only one.
+struct SportsServers: View {
+    @Environment(Library.self) private var library
+
+    var body: some View {
+        if library.sources.count > 1 {
+            Section {
+                ForEach(library.sources) { source in
+                    Toggle(source.name, isOn: Binding(get: { library.isInSports(source) },
+                                                      set: { library.setInSports($0, source.id) }))
+                }
+            } header: {
+                Text("Servers in Sports")
+            } footer: {
+                Text("Matches on any of these servers are listed together, with the server each channel is from. Channels still shows one server at a time.")
+            }
+        }
+    }
+}
+
 private struct SportsSettings: View {
     let preferences: FootballPreferences
 
     var body: some View {
         Form {
+            SportsServers()
             Section {
                 ForEach(Sport.allCases) { sport in
                     Toggle(isOn: Binding(get: { preferences.sports.contains(sport) },

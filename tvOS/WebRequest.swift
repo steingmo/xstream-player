@@ -50,15 +50,18 @@ struct WebServer: Encodable, Equatable {
     let live: Bool
     let movies: Bool
     let series: Bool
-    let on: Bool
+    /// Channels shows this one, and Sports looks for matches on this one.
+    let current: Bool
+    let sports: Bool
 
-    init(_ source: Source, isOn: Bool) {
+    init(_ source: Source, current: Bool, sports: Bool) {
         id = source.id.uuidString
         name = source.name
         live = source.filter?.live ?? true
         movies = source.filter?.movies ?? true
         series = source.filter?.series ?? true
-        on = isOn
+        self.current = current
+        self.sports = sports
         switch source.kind {
         case .xtream(let server):
             type = "xtream"

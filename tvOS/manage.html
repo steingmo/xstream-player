@@ -141,10 +141,14 @@ async function home() {
   $("servers").replaceChildren(...servers.map(s => {
     const card = el("div", "", "card"), info = el("div", "", "grow"), row = el("div", "", "row");
     info.append(el("strong", s.name), el("div", [types[s.type], s.address].filter(Boolean).join(" · "), "soft"));
-    info.append(el("div", s.on ? "Switched on" : "Switched off", "soft"));
+    if (servers.length > 1) {
+      const uses = [s.current && "Showing in Channels", s.sports && "In Sports"].filter(Boolean).join(" · ");
+      if (uses) info.append(el("div", uses, "soft"));
+    }
     row.append(info);
-    if (servers.length > 1 || !s.on) {
-      row.append(button(s.on ? "Switch off" : "Switch on", "", async () => { await call("switch", { id: s.id, on: !s.on }); await home(); }));
+    if (servers.length > 1) {
+      if (!s.current) row.append(button("Show in Channels", "", async () => { await call("select", { id: s.id }); await home(); }));
+      row.append(button(s.sports ? "Take out of Sports" : "Add to Sports", "", async () => { await call("sports", { id: s.id, on: !s.sports }); await home(); }));
     }
     row.append(
       button("Categories", "", () => openCategories(s)),

@@ -32,41 +32,32 @@ extension ChannelIndex {
     }
 }
 
-extension Recents {
-    /// "server|name" of what was watched on any server, newest first.
-    static let orderKey = "recentsOrder"
+/// Which server is shown, and which ones Sports looks for matches on.
+enum ServerChoice {
+    static let selectedKey = "selectedSource"
+    /// Named when these were the servers whose channels were shown together.
+    static let sportsKey = "enabledSources"
 
-    static func key(_ source: Source.ID, _ name: String) -> String { "\(source.uuidString)|\(name)" }
-
-    /// Every server remembers its own. `order` puts them together, and what was watched before
-    /// it was kept comes after, in turns.
-    static func merged(_ sources: [Source.ID], from store: [String: [String]], order: [String]) -> [String] {
-        let lists = sources.map { id in (store[id.uuidString] ?? []).map { key(id, $0) } }
-        let all = Set(lists.joined())
-        var seen = Set<String>()
-        var result = order.filter { all.contains($0) && seen.insert($0).inserted }
-        for i in 0..<(lists.map(\.count).max() ?? 0) {
-            for list in lists where i < list.count && seen.insert(list[i]).inserted { result.append(list[i]) }
-        }
-        return Array(result.prefix(maxPerSource))
+    static func selected(_ sources: [Source.ID], from defaults: UserDefaults = .standard) -> Source.ID? {
+        let saved = defaults.string(forKey: selectedKey).flatMap(UUID.init(uuidString:))
+        if let saved, sources.contains(saved) { return saved }
+        let sports = Set((defaults.stringArray(forKey: sportsKey) ?? []).compactMap(UUID.init(uuidString:)))
+        return sources.first(where: sports.contains) ?? sources.first
     }
-}
 
-/// Which servers are on.
-enum EnabledServers {
-    static let key = "enabledSources"
-    /// From when only one could be on.
-    static let oldKey = "selectedSource"
-
-    static func load(_ sources: [Source.ID], from defaults: UserDefaults = .standard) -> Set<Source.ID> {
-        if let saved = defaults.stringArray(forKey: key) {
+    /// Until some are chosen, the one that is shown.
+    static func sports(_ sources: [Source.ID], from defaults: UserDefaults = .standard) -> Set<Source.ID> {
+        if let saved = defaults.stringArray(forKey: sportsKey) {
             return Set(saved.compactMap(UUID.init(uuidString:))).intersection(sources)
         }
-        let old = defaults.string(forKey: oldKey).flatMap(UUID.init(uuidString:))
-        return Set([sources.contains { $0 == old } ? old : sources.first].compactMap { $0 })
+        return Set([selected(sources, from: defaults)].compactMap { $0 })
     }
 
-    static func save(_ ids: Set<Source.ID>, to defaults: UserDefaults = .standard) {
-        defaults.set(ids.map(\.uuidString).sorted(), forKey: key)
+    static func save(selected id: Source.ID?, to defaults: UserDefaults = .standard) {
+        defaults.set(id?.uuidString, forKey: selectedKey)
+    }
+
+    static func save(sports ids: Set<Source.ID>, to defaults: UserDefaults = .standard) {
+        defaults.set(ids.map(\.uuidString).sorted(), forKey: sportsKey)
     }
 }

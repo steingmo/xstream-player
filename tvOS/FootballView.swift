@@ -3,7 +3,7 @@ import SwiftUI
 /// Matches on now and in the next two days, whichever channel they are on.
 struct FootballView: View {
     private struct Key: Hashable {
-        let servers: Set<Source.ID>
+        let servers: [Source.ID]
         let index: Int
         let isLoading: Bool
         let refresh: Int
@@ -15,6 +15,7 @@ struct FootballView: View {
     @State private var refreshed = 0
     @State private var showTeams = false
     @State private var showOptions = false
+    @State private var showServers = false
 
     private enum Period: String, CaseIterable {
         case all = "All", live = "Live", today = "Today", tomorrow = "Tomorrow"
@@ -66,16 +67,21 @@ struct FootballView: View {
         .onChange(of: library.linked?.at, initial: true) { openLinked() }
         .onChange(of: schedule.matches) { openLinked() }
         .fullScreenCover(isPresented: $showTeams) { TeamPicker(schedule: schedule) }
+        .fullScreenCover(isPresented: $showServers) {
+            NavigationStack { Form { SportsServers() }.navigationTitle("Sports") }
+                .environment(library)
+                .background(Backdrop())
+        }
         .fullScreenCover(isPresented: $showOptions) { FootballOptions(preferences: prefs).background(Backdrop()) }
         .alert("Match Reminder", isPresented: Binding(get: { prefs.problem != nil }, set: { if !$0 { prefs.problem = nil } })) {
             Button("OK") { prefs.problem = nil }
         } message: { Text(prefs.problem ?? "") }
-        .task(id: Key(servers: library.enabledIDs, index: library.indexVersion, isLoading: library.isLoading,
+        .task(id: Key(servers: library.sportsSources.map(\.id), index: library.sportsVersion, isLoading: library.isLoadingSports,
                       refresh: refreshCount)) {
-            guard !library.isLoading else { return }   // the channel list is about to change
+            guard !library.isLoadingSports else { return }   // the channel list is about to change
             let force = refreshed != refreshCount
             refreshed = refreshCount
-            await schedule.update(sources: library.active, channels: library.index.channels,
+            await schedule.update(sources: library.sportsSources, channels: library.sportsChannels,
                                   guide: library.guide, force: force)
         }
     }
@@ -171,6 +177,11 @@ struct FootballView: View {
                 .accessibilityValue(prefs.onlyMine ? "On" : "Off")
             Button { showTeams = true } label: { Label("Choose Teams", systemImage: "plus") }
                 .buttonStyle(ChipStyle())
+            if library.sources.count > 1 {
+                Button { showServers = true } label: { Image(systemName: "server.rack") }
+                    .buttonStyle(ChipStyle())
+                    .accessibilityLabel("Servers in Sports")
+            }
             Button { showOptions = true } label: { Image(systemName: "slider.horizontal.3") }
                 .buttonStyle(ChipStyle())
                 .accessibilityLabel("Football Settings")
@@ -199,7 +210,7 @@ struct FootballView: View {
             .buttonStyle(ChipStyle())
             .disabled(schedule.isLoading)
             Group {
-                if let problem = schedule.problem {
+                if let problem = schedule.problem ?? library.sportsError {
                     Text("Refresh failed: \(problem)")
                 } else if let date = schedule.updatedAt {
                     Text("From liveonsat.com, steingmo.github.io/pl and your provider's TV guide, read \(date.formatted(date: .abbreviated, time: .shortened)). \(schedule.waitingNote ?? "")")
@@ -215,17 +226,25 @@ struct FootballView: View {
 
     @ViewBuilder
     private var emptyMessage: some View {
-        if schedule.isLoading || library.isLoading {
-            ProgressView("Looking for matches…")
-        } else if let problem = library.loadError ?? schedule.problem {
+        if library.sportsSources.isEmpty {
             ContentUnavailableView {
-                Label(library.loadError == nil ? "Couldn’t Load Schedule" : "Couldn’t Load Channels",
+                Label("No Servers in Sports", systemImage: "server.rack")
+            } description: {
+                Text("Choose the servers to look for matches on.")
+            } actions: {
+                Button("Choose Servers") { showServers = true }
+            }
+        } else if schedule.isLoading || library.isLoadingSports {
+            ProgressView("Looking for matches…")
+        } else if let problem = library.sportsError ?? schedule.problem {
+            ContentUnavailableView {
+                Label(library.sportsError == nil ? "Couldn’t Load Schedule" : "Couldn’t Load Channels",
                       systemImage: "exclamationmark.triangle")
             } description: {
                 Text(problem)
             } actions: {
                 Button("Try Again") {
-                    if library.loadError != nil { Task { await library.load() } }
+                    if library.sportsError != nil { Task { await library.load() } }
                     else { refreshCount += 1 }
                 }
             }
@@ -247,7 +266,7 @@ struct FootballView: View {
                 }
             }
         } else {
-            let missing = library.index.channels.isEmpty || hasFixtures
+            let missing = library.sportsChannels.isEmpty || hasFixtures
             ContentUnavailableView {
                 Label(missing ? "No Matching Channels" : "No Matches Found", systemImage: "soccerball")
             } description: {
@@ -331,7 +350,7 @@ struct MatchChannels: View {
                     Section {
                         ForEach(ranked.channels) { channel in
                             let target = "channel:\(channel.id)"
-                            ChannelButton(channel: channel) {
+                            ChannelButton(channel: channel, namesServer: true) {
                                 resume = target
                                 library.watch(channel, from: ranked.channels)
                             }

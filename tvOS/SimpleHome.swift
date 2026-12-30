@@ -125,7 +125,7 @@ struct SimpleHomeView: View {
     }
 
     private func findShowings() async {
-        guard let source = library.active.first?.id else { onNow = []; return }
+        guard let source = library.selectedID else { onNow = []; return }
         let index = ExtraGuide.shared.index, channels = library.index.channels, clock = library.guide.clock
         let own = Set((library.favoriteChannels + library.recentChannels).map(\.id))
         let work = Task.detached(priority: .utility) { index.onNow(channels, own: own, source: source, at: clock) }

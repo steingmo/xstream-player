@@ -22,7 +22,7 @@ struct BrowseView: View {
                 .overlay(alignment: .top) { GuidePanel(highlight: highlight) }
         }
         .clipShape(BelowTabBar())
-        .onChange(of: library.enabledIDs) {
+        .onChange(of: library.selectedID) {
             highlight.channel = nil
             returnID = nil
         }
@@ -69,19 +69,17 @@ struct BrowseView: View {
     }
 
     private func serverRow(_ source: Source) -> some View {
-        let isOn = library.isOn(source)
+        let isOn = source.id == library.selectedID
         return Button {
-            library.toggle(source)
+            library.select(source.id)
         } label: {
             HStack(spacing: 16) {
-                // With several, a tick says that they are switches.
-                Image(systemName: library.sources.count == 1 ? source.icon : isOn ? "checkmark.circle.fill" : "circle")
-                    .font(.caption).frame(width: 40)
+                Image(systemName: source.icon).font(.caption).frame(width: 40)
                 Text(source.name).lineLimit(1)
                 Spacer()
                 if isOn {
-                    let count = library.counts[source.id] ?? 0
-                    if library.loadingIDs.contains(source.id) && count == 0 {
+                    let count = library.index.channels.count
+                    if library.isLoading && count == 0 {
                         ProgressView()
                     } else {
                         Text(count, format: .number)
@@ -114,7 +112,7 @@ struct BrowseView: View {
                 .roomForFocus()
                 // Reading focus here would go through the whole list on every step of the remote.
                 .background { FocusWatcher(focus: $focusedChannel) { highlight.channel = $0 } }
-                .id(library.group)   // a new category starts at the top
+                .id(library.listID)   // a new list starts at the top, and isn't compared row by row with the old one
                 .task(id: library.watching == nil) {
                     guard library.watching == nil, let original = returnID else { return }
                     // Follow remote channel changes, retaining the original if the new row is gone.
@@ -164,10 +162,7 @@ struct NoChannels: View {
     @Environment(Library.self) private var library
 
     var body: some View {
-        if library.active.isEmpty {
-            ContentUnavailableView("No Server Is On", systemImage: "server.rack",
-                                   description: Text("Switch on one or more under Servers in Settings."))
-        } else if library.isLoading {
+        if library.isLoading {
             ProgressView("Loading channels…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let error = library.loadError {
@@ -252,12 +247,14 @@ private struct SidebarStyle: ButtonStyle {
 struct ChannelButton: View {
     @Environment(Library.self) private var library
     let channel: Channel
+    /// For lists with channels from several servers.
+    var namesServer = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             ChannelLabel(channel: channel, guide: library.guide, server: library.server(of: channel),
-                         isFavorite: library.isFavorite(channel))
+                         isFavorite: library.isFavorite(channel), namesServer: namesServer)
         }
         .buttonStyle(RowStyle())
         .listRowBackground(Color.clear)
@@ -312,6 +309,7 @@ struct ChannelLabel: View {
     let guide: Guide
     let server: Server?
     let isFavorite: Bool
+    var namesServer = false
 
     var body: some View {
         let now = guide.now(channel)
@@ -330,7 +328,7 @@ struct ChannelLabel: View {
                             .font(.caption2).bold()
                             .foregroundStyle(.secondary)
                     }
-                    if let server = library.serverName(of: channel) {
+                    if namesServer, let server = library.serverName(of: channel) {
                         Spacer(minLength: 0)
                         Text(server).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -398,7 +396,6 @@ private struct GuidePanel: View {
             if let channel = highlight.channel {
                 ChannelArt(channel: channel, width: 408, height: 176, radius: 20)
                 Text(channel.name).font(.headline).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                if let server = library.serverName(of: channel) { Text(server).font(.caption).foregroundStyle(.secondary) }
                 let programmes = library.guide.programmes(channel)
                 if let now = library.guide.now(channel) {
                     Text(now.timeSpan).font(.caption).foregroundStyle(.secondary)

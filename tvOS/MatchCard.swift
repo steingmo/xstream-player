@@ -19,7 +19,8 @@ extension Match {
 
 /// One match. Select plays the best channel when it is on, and lists the channels before that.
 struct MatchCard: View {
-    static let height: CGFloat = 316
+    @Environment(Library.self) private var library
+    static let height: CGFloat = 330
 
     /// With its channels already ranked.
     let match: Match
@@ -45,13 +46,19 @@ struct MatchCard: View {
                 HStack(spacing: 12) {
                     Image(systemName: plays ? "play.fill" : "list.bullet")
                     if plays, let first = match.channels.first {
-                        Text(first.name).lineLimit(1)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(first.name).lineLimit(1)
+                            serverLine([first])
+                        }
                         Spacer(minLength: 0)
                         if match.channels.count > 1 {
                             Text("+\(match.channels.count - 1)").foregroundStyle(.white.opacity(0.7))
                         }
                     } else {
-                        Text(match.channels.count == 1 ? "1 channel" : "\(match.channels.count) channels")
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(match.channels.count == 1 ? "1 channel" : "\(match.channels.count) channels")
+                            serverLine(match.channels)
+                        }
                         Spacer(minLength: 0)
                     }
                 }
@@ -73,6 +80,17 @@ struct MatchCard: View {
         }
         .accessibilityLabel("\(match.name), \(match.isOn(at: clock) ? "live" : match.start?.formatted(date: .abbreviated, time: .shortened) ?? "")")
         .accessibilityHint(plays ? "Plays the match" : "Shows the channels")
+    }
+
+    /// Where the match is shown, when several servers are looked through.
+    @ViewBuilder
+    private func serverLine(_ channels: [Channel]) -> some View {
+        let names = channels.compactMap { library.serverName(of: $0) }.reduce(into: [String]()) { found, name in
+            if !found.contains(name) { found.append(name) }
+        }
+        if !names.isEmpty {
+            Text(names.joined(separator: ", ")).font(.caption2).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+        }
     }
 }
 
