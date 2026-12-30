@@ -13,6 +13,7 @@ enum XMLTV {
         let summary: String
         let categories: [String]
         let isRepeat: Bool
+        let picture: URL?
     }
 
     static func channels(_ data: Data) -> [(id: String, name: String)] {
@@ -57,7 +58,10 @@ enum XMLTV {
                           subtitle: bytes.texts("sub-title", in: content, limit: 1).first ?? "",
                           summary: bytes.texts("desc", in: content, limit: 1).first ?? "",
                           categories: bytes.texts("category", in: content, limit: 6),
-                          isRepeat: bytes.find(Array("<previously-shown".utf8), in: content) != nil))
+                          isRepeat: bytes.find(Array("<previously-shown".utf8), in: content) != nil,
+                          picture: bytes.find(Array("<icon ".utf8), in: content)
+                              .flatMap { bytes.attribute(" src=", in: $0..<end) }.flatMap(URL.init(string:))
+                              .flatMap { $0.scheme?.hasPrefix("http") == true ? $0 : nil }))
             }
         }
     }

@@ -153,6 +153,11 @@ which names the channels of every country, and [steingmo.github.io/pl](https://s
 Matches found in an Xtream portal's own guide, or on gonna.mobi's schedule page, are added to them. Both sites are read at most
 every six hours, and only when the page is open.
 
+*Settings ▸ Look* in Zaplivo chooses between *Classic* and *Simple*. Simple has a black background,
+a menu at the side and a Home page led by your team's match, the last channel and what is on now.
+Its posters come from the TV guides of the countries chosen under *TV Guide*, where they have
+any.
+
 *Settings ▸ Sports* in Zaplivo adds handball, darts, ice hockey, basketball and tennis to the
 page, which then shows a button for each. These come only from the guides: your provider's own
 and the countries chosen under *TV Guide*. Few of those say what is live, so replays are left

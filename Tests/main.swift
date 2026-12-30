@@ -622,6 +622,25 @@ assert(extraIndex.station(live("y", "DK: TV3 HD"), source: guideSource)?.xmlID =
 let provider = Programme(id: "primary", title: "Provider", summary: "", start: kickOff, stop: kickOff+7200)
 assert(extraIndex.programmes(plus, source: guideSource, primary: [provider], now: kickOff).map(\.title) == ["Provider", "News"])
 assert(extraIndex.programmes(unlabelled, source: guideSource, primary: [], now: kickOff).first?.summary == "Live & direct")
+// Posters, for the row of what is on now.
+let posterXML = """
+<tv><channel id="film.uk"><display-name>UK - Film4</display-name></channel><channel id="one.uk"><display-name>UK - BBC One</display-name></channel>
+<channel id="two.uk"><display-name>UK - BBC Two</display-name></channel>
+<programme start="20261226150000 +0000" stop="20261226170000 +0000" channel="film.uk"><title>Casablanca</title><icon src="https://x.org/a.jpg"/></programme>
+<programme start="20261226150000 +0000" stop="20261226153000 +0000" channel="one.uk"><title>News</title><icon src="https://x.org/b.jpg"/></programme>
+<programme start="20261226150000 +0000" stop="20261226170000 +0000" channel="two.uk"><title>Golf</title><icon src=""/></programme></tv>
+"""
+let posters = GuideIndex(countries: ["UK": try CountryGuide(data: Data(posterXML.utf8), country: "UK", fetched: kickOff, now: kickOff)])
+let screens = [live("one", "UK: BBC One HD"), live("two", "UK: BBC Two"), live("filmSD", "UK: Film4 SD"), live("film", "UK: Film4 HD")]
+func showing(own: Set<Channel.ID>, after minutes: Double = 5) -> [String] {
+    posters.onNow(screens, own: own, source: guideSource, at: kickOff + minutes * 60).map { "\($0.programme.title) \($0.channel.id)" }
+}
+assert(showing(own: []) == ["Casablanca live-film", "News live-one"], "\(showing(own: []))")   // best quality, no Golf
+assert(showing(own: ["live-one"]) == ["News live-one", "Casablanca live-film"])
+assert(showing(own: [], after: 25) == ["Casablanca live-film"])                                // the news is nearly over
+let casablanca = Programme(id: "p", title: "CASABLANCA", summary: "", start: kickOff + 300, stop: kickOff + 7000)
+assert(posters.picture(casablanca, on: screens[3], source: guideSource)?.absoluteString == "https://x.org/a.jpg")
+assert(posters.picture(provider, on: screens[3], source: guideSource) == nil)
 // "F1" and "F1 UHD" are one station in two qualities; "F1 HD" and "F1 UHD" leave nothing to choose by.
 func stations(_ names: [String]) throws -> GuideIndex {
     let list = names.enumerated().map { "<channel id=\"s\($0.offset)\"><display-name>UK - \($0.element)</display-name></channel>" }.joined()

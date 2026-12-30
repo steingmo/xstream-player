@@ -10,6 +10,7 @@ struct SettingsView: View {
     @AppStorage(BackupChannel.key) private var useBackupChannel = true
     @AppStorage(DisplayMatcher.key) private var matchFrameRate = true
     @AppStorage(PlaybackPrefs.audioLangKey) private var audioLang = ""
+    @AppStorage(Look.key) private var look = Look.classic
     @AppStorage(HomeView.startOnChannelsKey) private var startOnChannels = false
 
     var body: some View {
@@ -25,9 +26,7 @@ struct SettingsView: View {
                 Section {
                     Toggle("Automatic Backup Channel", isOn: $useBackupChannel)
                     Toggle("Match Frame Rate", isOn: $matchFrameRate)
-                    Picker("Aspect Ratio", selection: $player.aspectMode) {
-                        ForEach(AspectMode.allCases) { Text($0.label).tag($0) }
-                    }
+                    ChoiceRow("Aspect Ratio", $player.aspectMode, AspectMode.allCases.map { ($0, $0.label) })
                     NavigationLink("Advanced") { advancedSettings }
                 } header: {
                     Text("Playback")
@@ -44,11 +43,16 @@ struct SettingsView: View {
                 backupSection
                 if let account = library.accountInfo { accountSection(account) }
 
+                Section {
+                    ChoiceRow("Look", $look, Look.allCases.map { ($0, $0.title) })
+                } header: {
+                    Text("Appearance")
+                } footer: {
+                    Text("Simple fills the home page with one thing to watch and moves the menu to the side.")
+                }
+
                 Section("Start") {
-                    Picker("Open Zaplivo On", selection: $startOnChannels) {
-                        Text("Home").tag(false)
-                        Text("Channels").tag(true)
-                    }
+                    ChoiceRow("Open Zaplivo On", $startOnChannels, [(false, "Home"), (true, "Channels")])
                 }
 
                 Section("About") {
@@ -78,23 +82,17 @@ struct SettingsView: View {
         @Bindable var player = library.player
         return Form {
             Section {
-                Picker("Player Engine", selection: $player.engineChoice) {
-                    ForEach(EngineChoice.allCases) { Text($0.label).tag($0) }
-                }
+                ChoiceRow("Player Engine", $player.engineChoice, EngineChoice.allCases.map { ($0, $0.label) })
             } footer: {
                 Text("Automatic uses Apple’s player when possible and mpv for other streams.")
             }
             Section {
-                Picker("Deinterlace", selection: $player.deinterlace) {
-                    ForEach(DeinterlaceMode.allCases) { Text($0.label).tag($0) }
-                }
+                ChoiceRow("Deinterlace", $player.deinterlace, DeinterlaceMode.allCases.map { ($0, $0.label) })
             } footer: {
                 Text("Deinterlace removes horizontal lines from moving objects on interlaced broadcasts.")
             }
             Section {
-                Picker("Buffer", selection: $player.bufferProfile) {
-                    ForEach(BufferProfile.allCases) { Text($0.label).tag($0) }
-                }
+                ChoiceRow("Buffer", $player.bufferProfile, BufferProfile.allCases.map { ($0, $0.label) })
             } footer: {
                 Text("A larger buffer can reduce interruptions on slower connections but may delay playback.")
             }
@@ -196,14 +194,62 @@ struct SettingsView: View {
     }
 
     private func languagePicker(_ title: String, selection: Binding<String>) -> some View {
-        Picker(title, selection: selection) {
-            ForEach(PlaybackPrefs.languageOptions, id: \.code) { Text($0.label).tag($0.code) }
-        }
+        ChoiceRow(title, selection, PlaybackPrefs.languageOptions.map { ($0.code, $0.label) })
     }
 
     private static var version: String {
         let info = Bundle.main.infoDictionary
         return "\(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"
+    }
+}
+
+/// A row that opens a page of choices. A Picker does the same, but on tvOS 27 its page is empty.
+private struct ChoiceRow<Value: Hashable>: View {
+    let title: String
+    @Binding var selection: Value
+    let options: [(value: Value, label: String)]
+
+    init(_ title: String, _ selection: Binding<Value>, _ options: [(Value, String)]) {
+        self.title = title
+        _selection = selection
+        self.options = options.map { (value: $0.0, label: $0.1) }
+    }
+
+    var body: some View {
+        NavigationLink {
+            ChoiceList(title: title, selection: $selection, options: options)
+        } label: {
+            LabeledContent(title, value: options.first { $0.value == selection }?.label ?? "")
+        }
+    }
+}
+
+private struct ChoiceList<Value: Hashable>: View {
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    @Binding var selection: Value
+    let options: [(value: Value, label: String)]
+    @FocusState private var focus: Value?
+
+    var body: some View {
+        Form {
+            ForEach(options, id: \.value) { option in
+                Button {
+                    selection = option.value
+                    dismiss()
+                } label: {
+                    HStack {
+                        Text(option.label)
+                        Spacer()
+                        if option.value == selection { Image(systemName: "checkmark") }
+                    }
+                }
+                .focused($focus, equals: option.value)
+                .accessibilityAddTraits(option.value == selection ? .isSelected : [])
+            }
+        }
+        .defaultFocus($focus, selection)
+        .navigationTitle(title)
     }
 }
 

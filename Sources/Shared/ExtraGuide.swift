@@ -17,6 +17,7 @@ struct CountryGuide: Sendable {
     /// Football and the other sports.
     var matches: [String: [Broadcast]] = [:]
     private(set) var sortedStations: [Station] = []
+    private(set) var hasPictures = false
 
     static func normalized(_ name: String, country: String) -> String {
         var words = BackupChannel.plain(FootballFinder.fold(name.replacingOccurrences(of: "+", with: " PLUS ")))
@@ -51,8 +52,9 @@ struct CountryGuide: Sendable {
             guard stations[key] != nil, !item.title.isEmpty else { return }
             let programme = Programme(id: "\(country):\(key):\(item.start.timeIntervalSince1970)",
                                       title: item.title, summary: String(item.summary.prefix(600)),
-                                      start: item.start, stop: item.stop)
+                                      start: item.start, stop: item.stop, picture: item.picture)
             listings[key, default: []].append(programme)
+            if programme.picture != nil { hasPictures = true }
             if let match = FootballFinder.broadcast(channelKey: key, start: item.start, stop: item.stop,
                 title: item.title, subtitle: item.subtitle, summary: item.summary,
                 categories: item.categories, isRepeat: item.isRepeat)
@@ -68,6 +70,14 @@ struct CountryGuide: Sendable {
             listings[key] = listings[key]?.sorted { $0.start < $1.start }.filter { seen.insert($0.start).inserted }
         }
     }
+}
+
+/// A programme and the channel it is on.
+struct Showing: Identifiable, Hashable, Sendable {
+    let channel: Channel
+    let programme: Programme
+
+    var id: String { "\(channel.id)|\(programme.id)" }
 }
 
 struct GuideIndex: Sendable {
@@ -103,6 +113,41 @@ struct GuideIndex: Sendable {
         return found
     }
 
+    func picture(_ programme: Programme, on channel: Channel, source: Source.ID) -> URL? {
+        guard let station = station(channel, source: source) else { return nil }
+        let title = FootballFinder.fold(programme.title)
+        return countries[station.country]?.listings[station.xmlID.lowercased()]?.first {
+            $0.start < programme.stop && programme.start < $0.stop && FootballFinder.fold($0.title) == title
+        }?.picture
+    }
+
+    /// What is on now that has a poster: on the viewer's own channels first, then films, then the
+    /// rest. A programme that is on several channels is listed once.
+    func onNow(_ channels: [Channel], own: Set<Channel.ID>, source: Source.ID, at now: Date, limit: Int = 20) -> [Showing] {
+        guard countries.values.contains(where: { $0.hasPictures }) else { return [] }
+        var found: [(showing: Showing, rank: Int)] = []
+        var titles: [String: Int] = [:]
+        for channel in channels where !channel.id.hasPrefix("vod-") {
+            if Task.isCancelled { return [] }
+            guard let station = station(channel, source: source),
+                  let programme = countries[station.country]?.listings[station.xmlID.lowercased()]?
+                      .first(where: { $0.start <= now && now < $0.stop }),
+                  programme.picture != nil, programme.stop.timeIntervalSince(now) > 10 * 60 else { continue }
+            let length = programme.stop.timeIntervalSince(programme.start)
+            let rank = own.contains(channel.id) ? 0 : (75 * 60...240 * 60).contains(length) ? 1 : 2
+            let showing = Showing(channel: channel, programme: programme)
+            if let i = titles[programme.title] {
+                let isBetter = (rank, -(channel.quality?.rank ?? 1)) < (found[i].rank, -(found[i].showing.channel.quality?.rank ?? 1))
+                if isBetter { found[i] = (showing, rank) }
+            } else {
+                titles[programme.title] = found.count
+                found.append((showing, rank))
+            }
+        }
+        return found.enumerated().sorted { ($0.element.rank, $0.offset) < ($1.element.rank, $1.offset) }
+            .prefix(limit).map(\.element.showing)
+    }
+
     func broadcasts(for channels: [Channel], source: Source.ID) -> [Broadcast] {
         guard countries.values.contains(where: { !$0.matches.isEmpty }) else { return [] }
         var results: [Broadcast] = []
@@ -128,7 +173,7 @@ struct GuideIndex: Sendable {
         func add(until stop: Date) {
             guard stop.timeIntervalSince(start) >= 5 * 60 else { return }   // only a small disagreement
             parts.append(Programme(id: "\(programme.id):\(start.timeIntervalSince1970)", title: programme.title,
-                                   summary: programme.summary, start: start, stop: stop))
+                                   summary: programme.summary, start: start, stop: stop, picture: programme.picture))
         }
         for clash in clashes {
             add(until: clash.start)

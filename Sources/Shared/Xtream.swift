@@ -106,6 +106,8 @@ struct Programme: Identifiable, Hashable, Sendable {
     let summary: String
     let start: Date
     let stop: Date
+    /// A small poster, which some country guides have.
+    var picture: URL?
 
     var isNow: Bool { let t = Date(); return t >= start && t < stop }
 }
@@ -930,6 +932,13 @@ final class Guide {
 
     func now(_ channel: Channel) -> Programme? {
         programmes(channel).first { clock >= $0.start && clock < $0.stop }
+    }
+
+    /// The programme's picture, or the one a country guide has for it when the provider's has none.
+    func picture(_ programme: Programme, on channel: Channel) -> URL? {
+        if let picture = programme.picture { return picture }
+        guard let sourceID, !channel.id.hasPrefix("vod-") else { return nil }
+        return ExtraGuide.shared.index.picture(programme, on: channel, source: sourceID)
     }
 
     func needsRefresh(_ channel: Channel) -> Bool {

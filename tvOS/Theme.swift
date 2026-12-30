@@ -22,7 +22,13 @@ extension Color {
 
 /// The app icon's colours glowing at the edges of a dark screen.
 struct Backdrop: View {
+    @AppStorage(Look.key) private var look = Look.classic
+
     var body: some View {
+        if look == .simple { Color.black.ignoresSafeArea() } else { glow }
+    }
+
+    private var glow: some View {
         ZStack {
             Color(hex: 0x0B0D1C)
             RadialGradient(colors: [Theme.blue.opacity(0.28), .clear], center: .topLeading, startRadius: 0, endRadius: 1100)

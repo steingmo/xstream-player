@@ -30,6 +30,9 @@ struct XstreamTVApp: App {
 
 enum TVTab: Hashable {
     case home, channels, guide, football, search, settings
+
+    static let topMenu: [TVTab] = [.home, .channels, .guide, .football, .search, .settings]
+    static let sideMenu: [TVTab] = [.search, .home, .channels, .guide, .football, .settings]
 }
 
 private struct FixtureKey: Equatable {
@@ -42,6 +45,9 @@ struct RootView: View {
     @Environment(Library.self) private var library
     @State private var adding: Source?
     @FocusState private var addFocused: Bool
+    @AppStorage(Look.key) private var look = Look.classic
+    /// Whether focus is on the page rather than in the menu.
+    @FocusState private var inPage: Bool
     @State private var tab: TVTab = UserDefaults.standard.bool(forKey: HomeView.startOnChannelsKey) ? .channels : .home
 
     var body: some View {
@@ -49,25 +55,7 @@ struct RootView: View {
             if library.sources.isEmpty {
                 welcome
             } else {
-                TabView(selection: $tab) {
-                    HomeView(tab: $tab)
-                        .tabItem { Label("Home", systemImage: "house") }.tag(TVTab.home)
-                    BrowseView()
-                        .tabItem { Label("Channels", systemImage: "list.and.film") }
-                        .tag(TVTab.channels)
-                    GuideView()
-                        .tabItem { Label("Guide", systemImage: "calendar.day.timeline.left") }
-                        .tag(TVTab.guide)
-                    FootballView()
-                        .tabItem { sportsLabel }
-                        .tag(TVTab.football)
-                    SearchView()
-                        .tabItem { Label("Search", systemImage: "magnifyingglass") }
-                        .tag(TVTab.search)
-                    SettingsView()
-                        .tabItem { Label("Settings", systemImage: "gearshape") }
-                        .tag(TVTab.settings)
-                }
+                menu
                 // Football owns its refresh loop. Only fetch here for the other tabs that need fixtures.
                 .task(id: FixtureKey(source: library.selectedID, version: library.indexVersion,
                                      active: needsFixtures)) {
@@ -103,6 +91,53 @@ struct RootView: View {
         }
         .fullScreenCover(item: $adding) { source in
             SourceEditor(source: source).environment(library)
+        }
+    }
+
+    private var menu: some View {
+        TabView(selection: $tab) {
+            ForEach(look == .simple ? TVTab.sideMenu : TVTab.topMenu, id: \.self) { item in
+                page(item)
+                    // Clear of the side menu's button at the top left.
+                    .safeAreaPadding(.top, look == .simple && item != .home ? 30 : 0)
+                    .focused($inPage)
+                    .tabItem { label(item) }
+                    .tag(item)
+            }
+        }
+        .modifier(MenuStyle(look: look))
+        .id(look)
+        // From the menu, Back goes to the home page first and only from there out of the app.
+        .onExitCommand(perform: look == .simple && !inPage && tab != .home ? {
+            tab = .home
+            // The menu stays open, but this moves its highlight to Home. Without it the highlight
+            // is left on the old page.
+            Task { inPage = true }
+        } : nil)
+    }
+
+    @ViewBuilder
+    private func page(_ item: TVTab) -> some View {
+        switch item {
+        case .home:
+            if look == .simple { SimpleHomeView(tab: $tab) } else { HomeView(tab: $tab) }
+        case .channels: BrowseView()
+        case .guide: GuideView()
+        case .football: FootballView()
+        case .search: SearchView()
+        case .settings: SettingsView()
+        }
+    }
+
+    @ViewBuilder
+    private func label(_ item: TVTab) -> some View {
+        switch item {
+        case .home: Label("Home", systemImage: "house")
+        case .channels: Label("Channels", systemImage: "list.and.film")
+        case .guide: Label("Guide", systemImage: "calendar.day.timeline.left")
+        case .football: sportsLabel
+        case .search: Label("Search", systemImage: "magnifyingglass")
+        case .settings: Label("Settings", systemImage: "gearshape")
         }
     }
 
