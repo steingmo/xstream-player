@@ -180,7 +180,11 @@ final class PlayerController {
     private(set) var isLoading = false
     private(set) var isBuffering = false
     private(set) var isPaused = false
+    /// A film or an episode has played to its end.
+    private(set) var hasEnded = false
     private(set) var isSeekable = false
+    /// What mpv says by itself. It can come before the length, which decides with it.
+    @ObservationIgnored private var streamIsSeekable = false
     private(set) var position: Double = 0
     private(set) var duration: Double = 0
     private(set) var videoInfo: String?
@@ -420,7 +424,9 @@ final class PlayerController {
         isLoading = true
         isBuffering = false
         isPaused = false
+        hasEnded = false
         isSeekable = false
+        streamIsSeekable = false
         position = 0
         duration = 0
         videoInfo = nil
@@ -528,7 +534,9 @@ final class PlayerController {
         isLoading = false
         isBuffering = false
         isPaused = false
+        hasEnded = false
         isSeekable = false
+        streamIsSeekable = false
         position = 0
         duration = 0
         videoInfo = nil
@@ -1011,6 +1019,7 @@ final class PlayerController {
                                     self.isLoading = false
                                     self.isBuffering = false
                                     self.isPaused = true
+                                    self.hasEnded = true
                                     self.updateSleepAssertion()
                                 }
                             }
@@ -1077,6 +1086,7 @@ final class PlayerController {
             let val = ptr.assumingMemoryBound(to: CInt.self).pointee != 0
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                self.streamIsSeekable = val
                 self.isSeekable = val && self.duration > 10
             }
 
@@ -1087,7 +1097,7 @@ final class PlayerController {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.duration = val.isFinite && val > 0 ? val : 0
-                if self.duration <= 10 { self.isSeekable = false }
+                self.isSeekable = self.streamIsSeekable && self.duration > 10
             }
 
         case "time-pos":
@@ -1415,6 +1425,7 @@ final class PlayerController {
             isLoading = false
             isBuffering = false
             isPaused = true
+            hasEnded = true
             updateSleepAssertion()
         case .finished:
             scheduleLiveReconnect(fallbackError: "Live stream ended unexpectedly.")

@@ -145,6 +145,50 @@ var withFilter = old[0]; withFilter.filter = f
 let back = try! JSONDecoder().decode(Source.self, from: JSONEncoder().encode(withFilter))
 assert(back == withFilter, "filter must round-trip")
 
+// Series: a section of its own, the episodes in whatever shape the server sends, and where you are.
+assert(partial.series, "older filters show series")
+var noSeries = SourceFilter(); noSeries.series = false
+assert(noSeries.apply(mixed + [ch("series-9", "Series · Drama")]) == mixed)
+assert(!ch("series-9", "x").isLive && !ch("episode-9", "x").isLive && ch("live-1", "x").isLive && ch("m3u-0", "x").isLive)
+let tv = Server(host: "tv.example", username: "u", password: "p")
+let shows = Xtream.parseSeries(
+    Data(#"[{"series_id":7,"name":"Dark","category_id":"3","cover":"http://x/d.jpg","plot":"A town."},{"name":"no id"},{"series_id":"8","name":"Lost","category_id":null}]"#.utf8),
+    categories: Data(#"[{"category_id":3,"category_name":"Drama"}]"#.utf8), server: tv)!
+assert(shows.map(\.id) == ["series-7", "series-8"] && shows.map(\.group) == ["Series · Drama", "Series · All"])
+assert(shows[0].savedName != ch("vod-1", "x").savedName && shows[0].savedName == "Series · Dark")
+assert(Xtream.parseSeries(Data("[]".utf8), categories: Data(), server: tv)! == [])
+assert(Xtream.parseSeries(Data("<html>".utf8), categories: Data(), server: tv) == nil)
+let byKey = Xtream.parseSeriesDetails(Data(#"{"info":{"plot":"P","releaseDate":"2017-12-01","rating":"0"},"episodes":{"0":[{"id":"50","episode_num":1,"title":"Special"}],"2":[{"id":"21","episode_num":"1","season":2,"title":"Dark - S02E01 - Beginnings","container_extension":"mkv","info":[]}],"1":[{"id":12,"episode_num":2,"title":"Dark S01E02"},{"id":11,"episode_num":1,"title":"Secrets","info":{"duration_secs":3000,"plot":"E"}}]}}"#.utf8), server: tv, name: "Dark")!
+assert(byKey.episodes.map(\.id) == ["11", "12", "21", "50"] && byKey.seasons == [1, 2, 0], "specials last")
+assert(byKey.episodes.map(\.title) == ["Secrets", "", "Beginnings", "Special"])
+assert(byKey.episodes[2].url.absoluteString == "http://tv.example/series/u/p/21.mkv")
+assert(byKey.episodes[0].length == 3000 && byKey.year == "2017" && byKey.rating == nil)
+let byList = Xtream.parseSeriesDetails(Data(#"{"info":[],"episodes":[[{"id":"1","season":1,"episode_num":1,"title":"Episode 1"}],[{"id":"2","season":2,"episode_num":1,"title":""}]]}"#.utf8), server: tv, name: "Lost")!
+assert(byList.seasons == [1, 2] && byList.episodes.allSatisfy { $0.title.isEmpty })
+assert(Xtream.parseSeriesDetails(Data("[]".utf8), server: tv, name: "x") == nil)
+assert(Xtream.episodeTitle("24 - 9:00 A.M.", series: "24") == "9:00 A.M.")
+assert(byKey.episodes[0].channel(of: shows[0]).name == "Dark · S1 E1 · Secrets")
+assert(byKey.episodes[0].channel(of: shows[0]).episodeParts! == ("Dark", "S1 E1 · Secrets"))
+assert(byKey.episodes[1].channel(of: shows[0]).episodeParts! == ("Dark", "S1 E2") && shows[0].episodeParts == nil)
+
+var seen = SeriesProgress()
+let order = byKey.episodes.map(\.id)
+assert(seen.next(in: byKey.episodes)?.id == "11")
+seen.record("11", at: 600, of: 3000, in: order)
+assert(seen.start(of: "11") == 595 && seen.start(of: "12") == 0 && seen.next(in: byKey.episodes)?.id == "11")
+seen.record("11", at: 2900, of: 3000, in: order)
+assert(seen.watched == ["11"] && seen.episode == "12" && seen.start(of: "12") == 0)
+seen.record("50", at: 100, of: 100, in: order)
+assert(seen.episode == nil && seen.next(in: byKey.episodes)?.id == "12", "goes on with what is left")
+seen.watched = Set(order)
+assert(seen.next(in: byKey.episodes) == nil)
+seen.record("12", at: 40, of: 0, in: order)
+assert(seen.position == 40 && !SeriesProgress.isFinished(at: 40, of: 0), "length not known yet")
+let many = Dictionary(uniqueKeysWithValues: (0..<400).map { ("\($0)", SeriesProgress(updated: Date(timeIntervalSince1970: Double($0)))) })
+let kept = SeriesProgressStore.trimmed(many)
+assert(kept.count == SeriesProgressStore.most && kept["399"] != nil && kept["0"] == nil)
+assert(try! JSONDecoder().decode(SeriesProgress.self, from: JSONEncoder().encode(seen)) == seen)
+
 // ChannelIndex: pre-indexed groups, O(1) lookup, category filtering, and search.
 let idxFilter = {
     var sf = SourceFilter()
@@ -359,8 +403,9 @@ assert(!page.contains("secret"), page)                              // credentia
 
 var form = WebServerForm(id: nil, name: " ", type: "xtream", address: "http://c.example", username: "v")
 form.movies = false
+form.series = false
 let edited = try! form.source(replacing: portal)
-assert(edited.id == portal.id && edited.name == "c.example" && edited.filter?.movies == false)
+assert(edited.id == portal.id && edited.name == "c.example" && edited.filter?.movies == false && edited.filter?.series == false)
 assert(edited.kind == .xtream(Server(host: "http://c.example", username: "v", password: "secret")))  // blank keeps it
 assert((try? form.source(replacing: nil)) == nil)                   // a new server needs a password
 assert((try? form.source(replacing: link)) == nil)                  // and so does another type

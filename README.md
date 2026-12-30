@@ -16,7 +16,8 @@ handoff to VLC whenever you want it.
 - **Trim the list per source** — when adding or editing a server (right-click it,
   or the filter button above the list), switch Live TV or Movies off entirely,
   untick the categories you never watch, and drag the rest into your own order.
-  Turned-off sections aren't even downloaded. TV series aren't loaded yet
+  Turned-off sections aren't even downloaded. TV series are only in the Apple TV
+  app so far
 - **Built-in MPV player + VLC option** — double-click a channel (or press Return)
   to watch right inside Xstream with hardware-accelerated libmpv playback (HLS,
   MPEG-TS, MKV, audio/subtitle track switching, VOD scrubbing, and Theater Mode),
@@ -157,9 +158,15 @@ every six hours, and only when the page is open.
 a menu at the side and a Home page led by your team's match, the last channel and what is on now.
 Its posters come from the TV guides of the countries chosen under *TV Guide*, where they have
 any.
-Channels shows the highlighted channel across the top, with the categories and channels under it, and
+Channels has the categories across the top, a list of channels and the highlighted one beside it, and
 Back goes from deep in the list up to the categories. Sports opens with the matches that are on.
 Search shows its results as cards, and Settings is a short list of topics with a page each.
+
+TV series from an Xtream server are in Channels as *Series ·* and the category, next to the movies.
+Choosing one opens its page with the seasons and episodes. The next episode starts by itself, and
+*Continue* goes on where you stopped. That is remembered on this Apple TV only. Series can be
+switched off for each server like Live TV and Movies. M3U playlists don't say what is a series, so
+their episodes stay ordinary entries in the list.
 
 *Settings ▸ Sports* in Zaplivo adds handball, darts, ice hockey, basketball and tennis to the
 page, which then shows a button for each. These come only from the guides: your provider's own

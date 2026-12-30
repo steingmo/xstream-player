@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The highlighted channel across the top of the screen, with the categories and channels under it.
+/// The categories across the top, the channels in a list, and the highlighted one beside it.
 struct SimpleChannelsView: View {
     @Environment(Library.self) private var library
     @State private var highlight = Highlight()
@@ -9,22 +9,23 @@ struct SimpleChannelsView: View {
     @FocusState private var focusedCategory: String?
     @State private var returnID: Channel.ID?
 
-    private static let perRow = 7
+    private static let postersPerRow = 4
+    private static let listWidth: CGFloat = 1060
     private static let margin: CGFloat = 90
 
     var body: some View {
         let channels = library.channelsInGroup
         VStack(alignment: .leading, spacing: 0) {
-            HighlightText(highlight: highlight, first: channels.first)
-                .frame(height: 300, alignment: .bottomLeading)
-                .padding(.top, 96)
-                .padding(.bottom, 16)
-                .padding(.horizontal, Self.margin)
-            categories
+            categories.padding(.top, 130)
             if channels.isEmpty {
                 NoChannels().frame(maxWidth: .infinity, maxHeight: .infinity).focusSection()
             } else {
-                grid(channels)
+                HStack(alignment: .top, spacing: 0) {
+                    list(channels).frame(width: Self.margin + Self.listWidth + 40)
+                    HighlightText(highlight: highlight, first: channels.first)
+                        .frame(width: ChannelBackdrop.sideWidth, alignment: .topLeading)
+                        .padding(.top, 420)
+                }
             }
         }
         .frame(width: 1920, height: 1080, alignment: .top)
@@ -47,7 +48,8 @@ struct SimpleChannelsView: View {
 
     private func isPastFirstRow(_ channels: [Channel]) -> Bool {
         guard let focus else { return false }
-        return !channels.prefix(Self.perRow).contains { $0.id == focus }
+        let firstRow = SourceFilter.hasPosters(library.group) ? Self.postersPerRow : 1
+        return !channels.prefix(firstRow).contains { $0.id == focus }
     }
 
     private func startOver() {
@@ -84,25 +86,26 @@ struct SimpleChannelsView: View {
 
     // MARK: Channels
 
-    private func grid(_ channels: [Channel]) -> some View {
-        let isMovies = library.group.hasPrefix(SourceFilter.moviePrefix)
-        let isRecent = library.group == ChannelIndex.recentsGroup
+    private func list(_ channels: [Channel]) -> some View {
+        let hasPosters = SourceFilter.hasPosters(library.group)
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 40, alignment: .top), count: hasPosters ? Self.postersPerRow : 1)
         return ScrollViewReader { proxy in
             ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 40, alignment: .top), count: Self.perRow), spacing: 44) {
+                LazyVGrid(columns: columns, spacing: hasPosters ? 44 : 12) {
                     ForEach(channels) { channel in
                         let play = {
                             returnID = channel.id
                             library.watch(channel, from: channels)
                         }
                         Group {
-                            if isMovies { MovieCard(channel: channel, action: play) }
-                            else { ChannelCircle(channel: channel, isRecent: isRecent, action: play) }
+                            if hasPosters { MovieCard(channel: channel, action: play) }
+                            else { ChannelButton(channel: channel, action: play) }
                         }
                         .focused($focus, equals: channel.id)
                     }
                 }
-                .padding(.horizontal, Self.margin)
+                .padding(.leading, Self.margin)
+                .padding(.trailing, 40)
                 .padding(.top, 34)
                 .padding(.bottom, 80)
             }
@@ -141,7 +144,7 @@ struct SimpleChannelsView: View {
     }
 }
 
-/// Only what shows the highlighted channel observes it, so moving through the grid doesn't redraw it.
+/// Only what shows the highlighted channel observes it, so moving through the list doesn't redraw it.
 @MainActor
 @Observable
 private final class Highlight {
@@ -157,9 +160,8 @@ private struct HighlightBackdrop: View {
         ZStack {
             Color.black
             if let channel = highlight.channel ?? first {
-                let isMovie = channel.id.hasPrefix("vod-")
-                let picture = isMovie ? channel.logo : library.guide.now(channel).flatMap { library.guide.picture($0, on: channel) }
-                ChannelBackdrop(channel: channel, picture: picture, isCompact: true)
+                let picture = !channel.isLive ? channel.logo : library.guide.now(channel).flatMap { library.guide.picture($0, on: channel) }
+                ChannelBackdrop(channel: channel, picture: picture, isBesideList: true)
                     .id(channel.id)
                     .transition(.opacity)
             }
@@ -190,19 +192,23 @@ private struct HighlightText: View {
                 if library.isFavorite(channel) { Image(systemName: "star.fill").accessibilityLabel("Favorite") }
             }
             .font(.system(size: 29, weight: .bold))
-            Text(now?.title ?? channel.name).font(.system(size: 72, weight: .heavy)).minimumScaleFactor(0.6)
+            Text(now?.title ?? channel.name).font(.system(size: 48, weight: .heavy)).lineLimit(2).minimumScaleFactor(0.7)
             if let now {
-                Text(now.timeSpan + (next.map { " · Next: \($0.title)" } ?? ""))
-                    .font(.system(size: 29, weight: .medium)).monospacedDigit().opacity(0.9)
-                ProgrammeBar(programme: now, date: guide.clock, fill: AnyShapeStyle(.white)).frame(width: 620).padding(.top, 8)
+                Text(now.timeSpan).font(.system(size: 27, weight: .medium)).monospacedDigit().opacity(0.9)
+                ProgrammeBar(programme: now, date: guide.clock).padding(.vertical, 4)
+                if !now.summary.isEmpty {
+                    Text(now.summary).font(.system(size: 25, weight: .medium)).opacity(0.8).lineLimit(3)
+                }
+                if let next {
+                    Text("Next: \(next.title)").font(.system(size: 25, weight: .semibold)).opacity(0.9)
+                }
             } else if let notes = channel.notes {
-                Text(notes).font(.system(size: 27, weight: .medium)).opacity(0.9).lineLimit(3)
+                Text(notes).font(.system(size: 25, weight: .medium)).opacity(0.9).lineLimit(7)
             }
         }
         .lineLimit(1)
         .foregroundStyle(.white)
         .shadow(color: .black.opacity(0.5), radius: 16)
-        .frame(maxWidth: 1150, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .leading)
         .loadsGuide(for: channel, in: library)
     }

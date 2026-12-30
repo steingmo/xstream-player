@@ -49,6 +49,7 @@ struct WebServer: Encodable, Equatable {
     var directoryPath = ""
     let live: Bool
     let movies: Bool
+    let series: Bool
     let current: Bool
 
     init(_ source: Source, current: Bool) {
@@ -56,6 +57,7 @@ struct WebServer: Encodable, Equatable {
         name = source.name
         live = source.filter?.live ?? true
         movies = source.filter?.movies ?? true
+        series = source.filter?.series ?? true
         self.current = current
         switch source.kind {
         case .xtream(let server):
@@ -86,6 +88,8 @@ struct WebServerForm: Decodable {
     var directoryPath = ""
     var live = true
     var movies = true
+    /// Missing from a page that was open since before there were series.
+    var series: Bool?
 
     /// A blank password or playlist link keeps the one `existing` already has.
     func source(replacing existing: Source?) throws -> Source {
@@ -124,6 +128,7 @@ struct WebServerForm: Decodable {
         var filter = existing?.filter ?? SourceFilter()
         filter.live = live
         filter.movies = movies
+        if let series { filter.series = series }
         let name = trim(name)
         return Source(id: existing?.id ?? UUID(), name: name.isEmpty ? kind.defaultName : name,
                       kind: kind, filter: filter)
@@ -145,7 +150,7 @@ extension SourceKind {
     /// Signs in and lists every category the server has.
     func categories() async throws -> [String] {
         switch self {
-        case .xtream(let server): return try await Xtream.categories(server)
+        case .xtream(let server): return try await Xtream.categories(server) + Xtream.seriesCategories(server)
         case .m3u(let path): return try await loadM3U(path: path).map(\.group)
         case .xmlPortal(let portal): return try await XMLPortal.categories(portal)
         }

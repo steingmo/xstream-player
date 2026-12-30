@@ -594,7 +594,7 @@ struct ContentView: View {
         .contextMenu(forSelectionType: Channel.ID.self) { ids in
             if let id = ids.first, let c = index.byID[id] {
                 Button("Play in Xstream") { playInBuiltIn(c) }
-                if !c.id.hasPrefix("vod-") {
+                if c.isLive {
                     Button("Match TV Guide…") { mappingChannel = c }
                 }
                 Button("Open in VLC") { playInVLC(c) }

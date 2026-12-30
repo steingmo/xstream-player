@@ -68,6 +68,7 @@
     <div data-for="xtream">
       <label class="check"><input type="checkbox" name="live"> Live TV</label>
       <label class="check"><input type="checkbox" name="movies"> Movies</label>
+      <label class="check"><input type="checkbox" name="series"> Series</label>
     </div>
     <div class="row"><button class="main">Save</button><button type="button" data-home>Cancel</button></div>
   </form>
@@ -176,6 +177,7 @@ function openEditor(s) {
   for (const k of ["name", "address", "username", "loginPath", "directoryPath"]) f[k].value = s ? s[k] : "";
   f.live.checked = s ? s.live : true;
   f.movies.checked = s ? s.movies : true;
+  f.series.checked = s ? s.series : true;
   fitFields();
   show("edit");
 }
@@ -217,7 +219,7 @@ $("login").onsubmit = e => {
 $("edit").onsubmit = e => {
   e.preventDefault();
   run(e.submitter, async () => {
-    const f = $("edit").elements, form = { live: f.live.checked, movies: f.movies.checked };
+    const f = $("edit").elements, form = { live: f.live.checked, movies: f.movies.checked, series: f.series.checked };
     if (editing) form.id = editing.id;
     for (const k of ["type", "name", "address", "username", "password", "loginPath", "directoryPath"]) form[k] = f[k].value;
     const { id } = await call("servers", form);

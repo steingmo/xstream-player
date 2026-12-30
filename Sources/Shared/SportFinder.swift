@@ -160,7 +160,7 @@ enum SportFinder {
         guard !broadcasts.isEmpty else { return [] }
         var byKey: [String: [Channel]] = [:]
         let wanted = Set(broadcasts.map(\.channelKey))
-        for channel in channels where !channel.id.hasPrefix("vod-") {
+        for channel in channels where channel.isLive {
             for key in [channel.epgID, Broadcast.key(for: channel)].compactMap({ $0 }) where wanted.contains(key) {
                 byKey[key, default: []].append(channel)
             }

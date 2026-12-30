@@ -62,7 +62,9 @@ struct BrowseView: View {
         case ChannelIndex.allGroup: "square.grid.2x2.fill"
         case ChannelIndex.favoritesGroup: "star.fill"
         case ChannelIndex.recentsGroup: "clock.fill"
-        default: group.hasPrefix(SourceFilter.moviePrefix) ? "film" : "tv"
+        default:
+            group.hasPrefix(SourceFilter.moviePrefix) ? "film"
+                : group.hasPrefix(SourceFilter.seriesPrefix) ? "play.square.stack" : "tv"
         }
     }
 
@@ -279,7 +281,7 @@ private struct ChannelMenu: ViewModifier {
                 if let source = library.selectedID { GuideMapping(channel: channel, source: source) }
             }
             .contextMenu {
-                if !channel.id.hasPrefix("vod-") {
+                if channel.isLive {
                     Button("Match TV Guide") { mapping = true }
                 }
                 Button {
@@ -315,8 +317,8 @@ struct ChannelLabel: View {
             ChannelArt(channel: channel, width: 124, height: 72)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 12) {
-                    Text(channel.name).lineLimit(1)
-                    if isFavorite {
+                    Text(channel.episodeParts?.episode ?? channel.name).lineLimit(1)
+                    if isFavorite, !channel.isEpisode {
                         Image(systemName: "star.fill").font(.caption).foregroundStyle(.yellow)
                             .accessibilityLabel("Favorite")
                     }
@@ -336,6 +338,9 @@ struct ChannelLabel: View {
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                } else if channel.isEpisode || (!channel.isLive && !SourceFilter.hasPosters(library.group)) {
+                    // Tells a film from a series of the same name.
+                    Text(channel.episodeParts?.series ?? channel.group).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 if let now {
                     ProgrammeBar(programme: now, date: guide.clock)

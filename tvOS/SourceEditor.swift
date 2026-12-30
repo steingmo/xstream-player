@@ -58,6 +58,7 @@ struct SourceEditor: View {
                     if kind == .xtream {
                         Toggle("Live TV", isOn: $filter.live)
                         Toggle("Movies", isOn: $filter.movies)
+                        Toggle("Series", isOn: $filter.series)
                     }
                     if groups.isEmpty {
                         Button(checking ? "Checking…" : "Check Sign-In and Choose Categories") {
@@ -174,23 +175,42 @@ struct SourceEditor: View {
 private struct CategoryPicker: View {
     @Binding var filter: SourceFilter
     let groups: [String]
+    @AppStorage("categoriesOnFirst") private var onFirst = false
+    /// Set when the page opens and when the sorting changes, not when a category is switched, so
+    /// that no row moves away from under the remote.
+    @State private var sorted: [String] = []
+
+    private func isOn(_ group: String) -> Bool { !filter.hidden.contains(group) }
+
+    private func sort() {
+        sorted = onFirst ? groups.filter(isOn) + groups.filter { !isOn($0) } : groups
+    }
 
     var body: some View {
         List {
+            Section("Sort By") {
+                Picker("Sort By", selection: $onFirst) {
+                    Text("Usual Order").tag(false)
+                    Text("On First").tag(true)
+                }
+                .pickerStyle(.segmented)
+            }
             Section {
                 Button("Show All") { filter.hidden.subtract(groups) }
                 Button("Hide All") { filter.hidden.formUnion(groups) }
                 Toggle("Show New Categories Automatically", isOn: $filter.showNew)
             }
-            Section {
-                ForEach(groups, id: \.self) { group in
+            Section("\(groups.filter(isOn).count) of \(groups.count) on") {
+                ForEach(sorted, id: \.self) { group in
                     Toggle(group, isOn: Binding(
-                        get: { !filter.hidden.contains(group) },
+                        get: { isOn(group) },
                         set: { if $0 { filter.hidden.remove(group) } else { filter.hidden.insert(group) } }
                     ))
                 }
             }
         }
+        .onAppear(perform: sort)
+        .onChange(of: onFirst) { sort() }
         .navigationTitle("Categories")
     }
 }

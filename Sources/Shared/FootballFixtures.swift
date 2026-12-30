@@ -140,7 +140,7 @@ struct ChannelMatcher {
     private var byName: [String: [Entry]] = [:]
 
     init(_ channels: [Channel]) {
-        for channel in channels where !channel.id.hasPrefix("vod-") {
+        for channel in channels where channel.isLive {
             byName[Self.key(Self.plain(channel.name)), default: []]
                 .append(Entry(channel: channel, country: Self.country(of: channel)))
         }

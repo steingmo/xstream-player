@@ -31,7 +31,7 @@ struct GuideView: View {
     private var start: Date { max(windowStart, GuideGrid.halfHour(before: now)) }
 
     private var categories: [String] {
-        library.categories.filter { !$0.hasPrefix(SourceFilter.moviePrefix) }
+        library.categories.filter { !SourceFilter.hasPosters($0) }
     }
 
     var body: some View {
@@ -81,7 +81,7 @@ struct GuideView: View {
         case ChannelIndex.recentsGroup: all = library.recentChannels
         case let group?: all = library.index.base(group: group, favorites: [])
         }
-        return all.filter { !$0.id.hasPrefix("vod-") }
+        return all.filter { $0.isLive }
     }
 
     private func watch(_ channel: Channel) {

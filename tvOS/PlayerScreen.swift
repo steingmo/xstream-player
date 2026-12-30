@@ -36,6 +36,8 @@ struct PlayerScreen: View {
     }
 
     /// Live streams can report a short seekable window; only films get a timeline.
+    /// Up and down leave an episode alone: one press by mistake would lose the place in it.
+    private var isEpisode: Bool { library.watching?.isEpisode == true }
     private var canSkip: Bool { player.isSeekable && library.watching?.streamID == nil }
 
     var body: some View {
@@ -131,7 +133,10 @@ struct PlayerScreen: View {
         .disabled(showControls || panel != nil || errorMessage != nil)
         .onMoveCommand { direction in
             switch direction {
-            case .up: if showDetails { showDetails = false } else { library.zap(by: 1) }
+            case .up:
+                if showDetails { showDetails = false }
+                else if isEpisode { flashInfo() }
+                else { library.zap(by: 1) }
             case .down: moveDown()
             case .left: if canSkip { skip(-1) } else { open(.channels) }
             case .right: if canSkip { skip(1) } else { moveRight() }
@@ -146,7 +151,7 @@ struct PlayerScreen: View {
         Task { @MainActor in
             // A click can be reported here just before the watcher sees it.
             try? await Task.sleep(for: .milliseconds(40))
-            if arrows.isClick() { library.zap(by: -1) } else { showDetails = true }
+            if arrows.isClick(), !isEpisode { library.zap(by: -1) } else { showDetails = true }
         }
     }
 
@@ -268,7 +273,7 @@ struct PlayerScreen: View {
 
     private var controls: some View {
         HStack(spacing: 14) {
-            control("channels", "Channels", "list.bullet") { open(.channels) }
+            control("channels", library.watching?.isEpisode == true ? "Episodes" : "Channels", "list.bullet") { open(.channels) }
             if let previous = library.previousChannel {
                 control("previous", "Last Channel", "arrow.uturn.backward") { library.switchToPrevious() }
                     .accessibilityValue(previous.name)
@@ -546,7 +551,7 @@ private struct ZapList: View {
 
     var body: some View {
         let expand = library.zapList.count <= 1 && !library.index.channels.isEmpty
-        let channels = expand ? library.index.channels : library.zapList
+        let channels = expand ? library.index.channels.filter { !$0.isSeries } : library.zapList
         ScrollViewReader { proxy in
             List(channels) { channel in
                 Button {

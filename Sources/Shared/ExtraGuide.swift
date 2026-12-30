@@ -91,7 +91,7 @@ struct GuideIndex: Sendable {
     }
 
     func station(_ channel: Channel, source: Source.ID) -> CountryGuide.Station? {
-        guard !countries.isEmpty, !channel.id.hasPrefix("vod-") else { return nil }
+        guard !countries.isEmpty, channel.isLive else { return nil }
         if let manual = overrides[Self.key(channel, source)] {
             let parts = manual.split(separator: ":", maxSplits: 1)
             guard parts.count == 2 else { return nil }
@@ -127,7 +127,7 @@ struct GuideIndex: Sendable {
         guard countries.values.contains(where: { $0.hasPictures }) else { return [] }
         var found: [(showing: Showing, rank: Int)] = []
         var titles: [String: Int] = [:]
-        for channel in channels where !channel.id.hasPrefix("vod-") {
+        for channel in channels where channel.isLive {
             if Task.isCancelled { return [] }
             guard let station = station(channel, source: source),
                   let programme = countries[station.country]?.listings[station.xmlID.lowercased()]?

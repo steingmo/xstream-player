@@ -71,17 +71,28 @@ struct RootView: View {
         .overlay(alignment: .top) { KickoffBanner() }
         .onOpenURL { link in
             guard let id = TopShelfFeed.matchID(in: link) else { return }
+            if library.openSeries != nil {
+                library.stopWatching()
+                library.openSeries = nil
+            }
             library.linked = (id, Date())
             tab = .football
         }
         .onPlayPauseCommand { _ = library.watchReminder() }
         .task(id: library.loadKey) { await library.load() }
         .fullScreenCover(isPresented: Binding(
-            get: { library.watching != nil },
+            // The page of a series shows the player itself, as only what is in front can.
+            get: { library.watching != nil && library.openSeries == nil },
             set: { if !$0 { library.stopWatching() } }
         )) {
             PlayerScreen().environment(library)
                 .overlay(alignment: .top) { KickoffBanner().environment(library) }
+        }
+        .fullScreenCover(item: Binding(
+            get: { library.openSeries },
+            set: { library.openSeries = $0 }
+        )) { series in
+            SeriesView(series: series).environment(library)
         }
         .fullScreenCover(isPresented: Binding(
             get: { library.isManaging },
@@ -201,7 +212,7 @@ extension Source {
     static var blank: Source { Source(name: "", kind: .xtream(Server())) }
 }
 
-private struct KickoffBanner: View {
+struct KickoffBanner: View {
     @Environment(Library.self) private var library
 
     /// Play/Pause goes to the first match there is a channel for. A button would have to take

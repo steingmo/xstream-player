@@ -20,18 +20,6 @@ struct SettingsView: View {
         .onChange(of: [audioLang, subtitleLang, String(autoSubtitles)]) {
             library.player.syncPreferencesFromDefaults()
         }
-        .fullScreenCover(item: $editing) { source in
-            SourceEditor(source: source).environment(library)
-        }
-        .confirmationDialog(
-            "Remove \(deleting?.name ?? "this server")?",
-            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-            titleVisibility: .visible,
-            presenting: deleting
-        ) { source in
-            Button("Remove", role: .destructive) { library.delete(source) }
-            Button("Cancel", role: .cancel) {}
-        }
     }
 
     /// Classic: one long page.
@@ -50,6 +38,7 @@ struct SettingsView: View {
             startSection
             aboutSection
         }
+        .modifier(ServerDialogs(editing: $editing, deleting: $deleting))
     }
 
     /// Simple: a short list of topics, each with a page of its own.
@@ -66,6 +55,7 @@ struct SettingsView: View {
                     serverSection
                     if let account = library.accountInfo { accountSection(account) }
                 }
+                .modifier(ServerDialogs(editing: $editing, deleting: $deleting))
             }
             topic("iCloud Backup", icon: "icloud", value: library.cloud.isAutomatic ? "On" : "Off") { Form { backupSection } }
             topic("Appearance", icon: "paintbrush", value: look.title) {
@@ -301,6 +291,30 @@ private struct SettingsPage: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// Editing and removing a server. It has to sit on the page with the servers: attached to the
+/// whole stack, nothing opens from a page that was pushed onto it.
+private struct ServerDialogs: ViewModifier {
+    @Environment(Library.self) private var library
+    @Binding var editing: Source?
+    @Binding var deleting: Source?
+
+    func body(content: Content) -> some View {
+        content
+            .fullScreenCover(item: $editing) { source in
+                SourceEditor(source: source).environment(library)
+            }
+            .confirmationDialog(
+                "Remove \(deleting?.name ?? "this server")?",
+                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                titleVisibility: .visible,
+                presenting: deleting
+            ) { source in
+                Button("Remove", role: .destructive) { library.delete(source) }
+                Button("Cancel", role: .cancel) {}
+            }
     }
 }
 

@@ -52,7 +52,7 @@ struct SearchView: View {
             }
             .navigationDestination(for: Match.self) { MatchChannels(matchID: $0.id) }
             .navigationDestination(item: $details) { MatchChannels(matchID: $0.id) }
-            .searchable(text: $query, prompt: "Teams, matches, channels and movies")
+            .searchable(text: $query, prompt: "Teams, channels, movies and series")
         }
         .task(id: key) {
             await search(key)
@@ -80,7 +80,7 @@ struct SearchView: View {
                 }
             }
             if !channels.isEmpty {
-                Section("Channels and Movies") {
+                Section("Channels, Movies and Series") {
                     ForEach(channels) { channel in
                         ChannelButton(channel: channel) { library.watch(channel, from: channels) }
                     }
@@ -93,8 +93,9 @@ struct SearchView: View {
     /// The simple look: the same cards as on the other pages, and last time's channels until
     /// something is typed.
     private func shelves(_ matches: [Match], _ channels: [Channel]) -> some View {
-        let live = channels.filter { !$0.id.hasPrefix("vod-") }
-        let movies = channels.filter { $0.id.hasPrefix("vod-") }
+        let live = channels.filter { $0.isLive }
+        let movies = channels.filter { $0.isMovie }
+        let series = channels.filter(\.isSeries)
         let prefs = library.football.preferences
         let clock = library.guide.clock
         return ScrollView {
@@ -118,6 +119,7 @@ struct SearchView: View {
                 if trimmed.isEmpty { grid("Recently Watched", library.recentChannels) }
                 grid("Channels", live)
                 grid("Movies", movies)
+                grid("Series", series)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 30)
@@ -132,7 +134,7 @@ struct SearchView: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 40, alignment: .top), count: 7), spacing: 44) {
                 ForEach(channels) { channel in
                     let play = { library.watch(channel, from: channels) }
-                    if channel.id.hasPrefix("vod-") { MovieCard(channel: channel, action: play) }
+                    if !channel.isLive { MovieCard(channel: channel, action: play) }
                     else { ChannelCircle(channel: channel, action: play) }
                 }
             }

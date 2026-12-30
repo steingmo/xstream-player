@@ -171,6 +171,8 @@ struct Source: Codable, Hashable, Identifiable {
 struct SourceFilter: Codable, Hashable, Sendable {
     var live = true
     var movies = true
+    /// Only on Apple TV; the Mac app doesn't load series.
+    var series = true
     /// Groups (Channel.group) the user unticked.
     var hidden: Set<String> = []
     /// Every group the server had when the filter was last saved. With `showNew` off, a
@@ -181,6 +183,10 @@ struct SourceFilter: Codable, Hashable, Sendable {
     var order: [String] = []
 
     static let moviePrefix = "Movies · "
+    static let seriesPrefix = "Series · "
+
+    /// Films and series, which are easier to tell apart by their posters than by their names.
+    static func hasPosters(_ group: String) -> Bool { group.hasPrefix(moviePrefix) || group.hasPrefix(seriesPrefix) }
 
     init() {}
 
@@ -189,6 +195,7 @@ struct SourceFilter: Codable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         live = try c.decodeIfPresent(Bool.self, forKey: .live) ?? true
         movies = try c.decodeIfPresent(Bool.self, forKey: .movies) ?? true
+        series = try c.decodeIfPresent(Bool.self, forKey: .series) ?? true
         hidden = try c.decodeIfPresent(Set<String>.self, forKey: .hidden) ?? []
         known = try c.decodeIfPresent(Set<String>.self, forKey: .known) ?? []
         showNew = try c.decodeIfPresent(Bool.self, forKey: .showNew) ?? true
@@ -202,7 +209,8 @@ struct SourceFilter: Codable, Hashable, Sendable {
 
     func includes(_ c: Channel) -> Bool {
         if !live && c.id.hasPrefix("live-") { return false }
-        if !movies && c.id.hasPrefix("vod-") { return false }
+        if !movies && c.isMovie { return false }
+        if !series && c.isSeries { return false }
         return isVisible(group: c.group)
     }
 
@@ -381,6 +389,8 @@ enum ChannelCache {
     private struct Snapshot: Codable {
         let live: Bool
         let movies: Bool
+        /// Missing in files from before series were loaded, which are still good to show first.
+        let series: Bool?
         let channels: [Channel]
     }
 
@@ -400,19 +410,19 @@ enum ChannelCache {
         directory.appendingPathComponent("\(sourceID.uuidString).json")
     }
 
-    static func load(sourceID: Source.ID, live: Bool, movies: Bool) async -> [Channel]? {
+    static func load(sourceID: Source.ID, live: Bool, movies: Bool, series: Bool = false) async -> [Channel]? {
         let file = url(for: sourceID)
         return await Task.detached(priority: .userInitiated) {
             guard let data = try? Data(contentsOf: file),
                   let snap = try? JSONDecoder().decode(Snapshot.self, from: data),
-                  snap.live == live && snap.movies == movies else { return nil }
+                  snap.live == live && snap.movies == movies && snap.series ?? series == series else { return nil }
             return snap.channels
         }.value
     }
 
-    static func save(_ channels: [Channel], sourceID: Source.ID, live: Bool, movies: Bool) {
+    static func save(_ channels: [Channel], sourceID: Source.ID, live: Bool, movies: Bool, series: Bool = false) {
         let file = url(for: sourceID)
-        let snap = Snapshot(live: live, movies: movies, channels: channels)
+        let snap = Snapshot(live: live, movies: movies, series: series, channels: channels)
         Task.detached(priority: .utility) {
             guard let data = try? JSONEncoder().encode(snap) else { return }
             FileManager.default.createFile(atPath: file.path, contents: data,
@@ -501,7 +511,7 @@ enum Xtream {
         return h
     }
 
-    private static func esc(_ s: String) -> String {
+    static func esc(_ s: String) -> String {
         s.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? s
     }
 
@@ -519,7 +529,7 @@ enum Xtream {
         return url
     }
 
-    private static func fetch(_ s: Server, _ action: String? = nil, _ extra: String = "") async throws -> Data {
+    static func fetch(_ s: Server, _ action: String? = nil, _ extra: String = "") async throws -> Data {
         var str = "\(base(s))/player_api.php?username=\(esc(s.username))&password=\(esc(s.password))"
         if let action { str += "&action=\(action)\(extra)" }
         guard let u = URL(string: str) else { throw Err("Bad server address") }
@@ -556,7 +566,7 @@ enum Xtream {
             + vodCats.compactMap { $0.category_name?.value.map { SourceFilter.moviePrefix + $0 } }
     }
 
-    /// Live channels + VOD movies. Series are skipped: each one needs its own episode fetch.
+    /// Live channels + VOD movies. Series are a list of their own, see `series`.
     /// A section that is switched off is not downloaded at all; the VOD list is the big one.
     static func channels(_ s: Server, live wantLive: Bool = true,
                          movies wantMovies: Bool = true) async throws -> [Channel] {
@@ -665,13 +675,13 @@ enum Xtream {
     }
 }
 
-/// Starred channels, keyed by source + channel name so they survive a playlist reordering
+/// Starred channels, keyed by source + saved name so they survive a playlist reordering
 /// (M3U entry ids are positional). ponytail: UserDefaults, not a file — it is a string set.
 enum Favorites {
     private static let key = "favorites"
 
     static func key(_ source: Source.ID, _ channel: Channel) -> String {
-        "\(source.uuidString)|\(channel.name)"
+        "\(source.uuidString)|\(channel.savedName)"
     }
 
     static func load() -> Set<String> {
@@ -926,7 +936,7 @@ final class Guide {
 
     func programmes(_ channel: Channel) -> [Programme] {
         let primary = providerProgrammes(channel)
-        guard let sourceID, !channel.id.hasPrefix("vod-") else { return primary }
+        guard let sourceID, channel.isLive else { return primary }
         return ExtraGuide.shared.index.programmes(channel, source: sourceID, primary: primary, now: clock)
     }
 
@@ -937,7 +947,7 @@ final class Guide {
     /// The programme's picture, or the one a country guide has for it when the provider's has none.
     func picture(_ programme: Programme, on channel: Channel) -> URL? {
         if let picture = programme.picture { return picture }
-        guard let sourceID, !channel.id.hasPrefix("vod-") else { return nil }
+        guard let sourceID, channel.isLive else { return nil }
         return ExtraGuide.shared.index.picture(programme, on: channel, source: sourceID)
     }
 

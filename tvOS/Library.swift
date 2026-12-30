@@ -26,6 +26,15 @@ final class Library {
     private(set) var saveFailed = false
     var group = ChannelIndex.allGroup
 
+    /// The series whose page is up.
+    var openSeries: Channel?
+    /// What the episode on screen belongs to.
+    @ObservationIgnored private var playing: (series: Channel, order: [Episode.ID])?
+    private var seriesProgress = SeriesProgressStore.load()
+    /// How far the episode on screen is, noted while it plays as the player forgets it on stopping.
+    @ObservationIgnored private var reached: (episode: Episode.ID, position: Double, length: Double)?
+    @ObservationIgnored private var episodeTask: Task<Void, Never>?
+
     /// The channel on screen. Non-nil is what presents the player.
     var watching: Channel?
     private(set) var playError: String?
@@ -134,13 +143,14 @@ final class Library {
         let kind: SourceKind?
         let live: Bool
         let movies: Bool
+        let series: Bool
         let refresh: Int
     }
 
     var loadKey: LoadKey {
         let filter = currentSource?.filter ?? SourceFilter()
         return LoadKey(id: selectedID, kind: currentSource?.kind,
-                       live: filter.live, movies: filter.movies, refresh: refreshCount)
+                       live: filter.live, movies: filter.movies, series: filter.series, refresh: refreshCount)
     }
 
     func refresh() { refreshCount += 1 }
@@ -165,7 +175,7 @@ final class Library {
         var fromCache = false
         // The cached list goes up first so a big portal opens at once, then refreshes.
         if allChannels.isEmpty,
-           let cached = await ChannelCache.load(sourceID: source.id, live: filter.live, movies: filter.movies),
+           let cached = await ChannelCache.load(sourceID: source.id, live: filter.live, movies: filter.movies, series: filter.series),
            !Task.isCancelled {
             allChannels = cached
             fromCache = true
@@ -176,7 +186,10 @@ final class Library {
             switch source.kind {
             case .xtream(let server):
                 async let account = try? await Xtream.accountInfo(server)
-                fresh = try await Xtream.channels(server, live: filter.live, movies: filter.movies)
+                async let series = filter.series ? Xtream.series(server) : []
+                // Without an answer about series, the ones from last time stay.
+                let known = allChannels.filter(\.isSeries)
+                fresh = try await Xtream.channels(server, live: filter.live, movies: filter.movies) + (await series ?? known)
                 accountInfo = await account
             case .xmlPortal(let portal):
                 fresh = try await XMLPortal.channels(portal)
@@ -196,10 +209,10 @@ final class Library {
                 if Task.isCancelled { return }
             }
             if fresh.isEmpty {
-                loadError = filter.live || filter.movies ? "No channels found."
-                    : "Live TV and Movies are both switched off for this server."
+                loadError = filter.live || filter.movies || filter.series ? "No channels found."
+                    : "Live TV, Movies and Series are all switched off for this server."
             } else if !(unchanged && fromCache) {
-                ChannelCache.save(fresh, sourceID: source.id, live: filter.live, movies: filter.movies)
+                ChannelCache.save(fresh, sourceID: source.id, live: filter.live, movies: filter.movies, series: filter.series)
             }
         } catch {
             if Task.isCancelled { return }
@@ -218,7 +231,7 @@ final class Library {
         let built = await Task.detached(priority: .userInitiated) {
             let index = ChannelIndex(channels: filter.apply(channels), filter: filter)
             var positions: [String: [Int]] = Dictionary(minimumCapacity: index.channels.count)
-            for (i, channel) in index.channels.enumerated() { positions[channel.name, default: []].append(i) }
+            for (i, channel) in index.channels.enumerated() { positions[channel.savedName, default: []].append(i) }
             return (index: index, positions: positions)
         }.value
         guard build == buildCount else { return }   // a newer list or filter took over
@@ -249,11 +262,16 @@ final class Library {
     /// Every category the current server has, hidden ones included, for the server editor.
     var allGroups: [String] { Array(Set(allChannels.map(\.group))) }
 
-    func isFavorite(_ channel: Channel) -> Bool { favoriteNames.contains(channel.name) }
+    /// An episode is a favorite, and remembered, as its series.
+    private func remembered(_ channel: Channel) -> Channel {
+        channel.isEpisode ? playing?.series ?? channel : channel
+    }
+
+    func isFavorite(_ channel: Channel) -> Bool { favoriteNames.contains(remembered(channel).savedName) }
 
     func toggleFavorite(_ channel: Channel) {
         guard let selectedID else { return }
-        let key = Favorites.key(selectedID, channel)
+        let key = Favorites.key(selectedID, remembered(channel))
         if favorites.remove(key) == nil { favorites.insert(key) }
         Favorites.save(favorites)
         rebuildFavorites()
@@ -262,7 +280,7 @@ final class Library {
 
     func removeRecent(_ channel: Channel) {
         guard let selectedID else { return }
-        Recents.remove(selectedID, channelName: channel.name, in: &recentsStore)
+        Recents.remove(selectedID, channelName: channel.savedName, in: &recentsStore)
         Recents.save(recentsStore)
         rebuildRecents()
     }
@@ -285,9 +303,20 @@ final class Library {
     // MARK: Playback
 
     /// Opens the player on `channel`; up and down on the remote then step through `list`.
+    /// A series opens its page instead.
     func watch(_ channel: Channel, from list: [Channel]) {
-        zapList = list
+        if channel.isSeries {
+            openSeries = channel
+            return
+        }
+        zapList = list.filter { !$0.isSeries }
         start(channel)
+    }
+
+    func watch(_ episode: Episode, of series: Channel, in episodes: [Episode]) {
+        playing = (series, episodes.map(\.id))
+        zapList = episodes.map { $0.channel(of: series) }
+        start(episode.channel(of: series))
     }
 
     /// Plays `channel` from scratch. A delay shows its name at once but holds the stream back,
@@ -299,6 +328,7 @@ final class Library {
     }
 
     private func play(_ channel: Channel, after delay: Duration = .zero, isBackup: Bool = false) {
+        stopFollowingEpisode()
         signingTask?.cancel()
         freezeTask?.cancel()
         signingTask = nil
@@ -322,11 +352,12 @@ final class Library {
     /// Opens the stream, signing a fresh link where the portal needs one.
     private func open(_ channel: Channel, isBackup: Bool) {
         if channel.streamID != nil { watchForFreezes() }
+        if channel.isEpisode { followEpisode(channel) }
         if let selectedID, !isBackup {
-            Recents.record(selectedID, channelName: channel.name, in: &recentsStore)
+            Recents.record(selectedID, channelName: remembered(channel).savedName, in: &recentsStore)
             Recents.save(recentsStore)
             rebuildRecents()
-            if !channel.id.hasPrefix("vod-"), opened?.channel.id != channel.id {
+            if channel.isLive, opened?.channel.id != channel.id {
                 beforeThat = opened
                 opened = Pick(channel: channel, list: zapList)
             }
@@ -392,6 +423,7 @@ final class Library {
     }
 
     func stopWatching() {
+        stopFollowingEpisode()
         freezeTask?.cancel()
         signingTask?.cancel()
         signingTask = nil
@@ -401,6 +433,67 @@ final class Library {
         backupUnavailable = false
         watching = nil
         player.stop()
+    }
+
+    // MARK: Series
+
+    func progress(in series: Channel) -> SeriesProgress {
+        selectedID.flatMap { seriesProgress[SeriesProgressStore.key($0, series)] } ?? SeriesProgress()
+    }
+
+    private func saveProgress() {
+        guard let reached, let playing, let selectedID else { return }
+        var progress = progress(in: playing.series)
+        progress.record(reached.episode, at: reached.position, of: reached.length, in: playing.order)
+        seriesProgress[SeriesProgressStore.key(selectedID, playing.series)] = progress
+        SeriesProgressStore.save(seriesProgress)
+    }
+
+    private func stopFollowingEpisode() {
+        episodeTask?.cancel()
+        episodeTask = nil
+        saveProgress()
+        reached = nil
+    }
+
+    /// Goes to where the episode was left, keeps note of how far it is, and starts the next one.
+    private func followEpisode(_ channel: Channel) {
+        guard let playing else { return }
+        let id = String(channel.id.dropFirst("episode-".count))
+        var resumeAt = progress(in: playing.series).start(of: id)
+        episodeTask = Task {
+            var settled = Date.distantPast
+            var saved = Date()
+            while true {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled, watching?.id == channel.id else { return }
+                if player.hasEnded { return episodeEnded(id) }
+                guard !player.isLoading, player.duration > 0 else { continue }
+                if resumeAt > 0 {
+                    guard player.isSeekable else { continue }
+                    player.seek(to: resumeAt)
+                    resumeAt = 0
+                    settled = Date().addingTimeInterval(3)   // the old position is reported a little longer
+                }
+                guard Date() > settled else { continue }
+                reached = (id, player.position, player.duration)
+                if Date().timeIntervalSince(saved) > 10 {
+                    saved = Date()
+                    saveProgress()
+                }
+            }
+        }
+    }
+
+    private func episodeEnded(_ id: Episode.ID) {
+        // A connection that breaks can look like the end. Then stay, so that it can be reloaded.
+        if let reached, reached.length > 0, reached.position < reached.length * 0.9 { return saveProgress() }
+        reached = (id, 1, 1)
+        if let i = zapList.firstIndex(where: { $0.id == zapID }), i + 1 < zapList.count {
+            start(zapList[i + 1])
+        } else {
+            stopWatching()
+        }
     }
 
     // MARK: Backup channel
@@ -464,6 +557,7 @@ final class Library {
     /// the portal's connection slot; a film is paused where it was.
     func enterBackground() {
         guard let watching else { return }
+        saveProgress()
         if watching.streamID != nil || !player.isActive {
             signingTask?.cancel()
             player.stop()

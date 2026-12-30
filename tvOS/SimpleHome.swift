@@ -436,8 +436,9 @@ private struct MatchBackdrop: View {
 struct ChannelBackdrop: View {
     let channel: Channel
     let picture: URL?
-    /// Leaves the lower half free.
-    var isCompact = false
+    /// Puts the picture in a column at the right, and darkens the rest for the list.
+    var isBesideList = false
+    static let sideWidth: CGFloat = 630
     @State private var art: HeroArt?
 
     var body: some View {
@@ -451,21 +452,24 @@ struct ChannelBackdrop: View {
                 }
             }
             HeroBackdrop.shade
+            if isBesideList { Color.black.opacity(0.35) }
             if let poster = art?.poster {
                 Image(uiImage: poster).resizable().scaledToFill()
-                    .frame(width: isCompact ? 220 : 374, height: isCompact ? 330 : 560)
+                    .frame(width: isBesideList ? 253 : 374, height: isBesideList ? 380 : 560)
                     .clipShape(RoundedRectangle(cornerRadius: 22))
                     .shadow(color: .black.opacity(0.6), radius: 40, y: 24)
-                    .padding(.top, isCompact ? 50 : 110)
-                    .padding(.trailing, 150)
+                    .frame(width: isBesideList ? Self.sideWidth : nil, alignment: .leading)
+                    .padding(.top, isBesideList ? 270 : 110)
+                    .padding(.trailing, isBesideList ? 90 : 150)
             } else {
-                LogoImage(url: channel.logo, width: isCompact ? 360 : 480, height: isCompact ? 220 : 300,
-                          placeholderFont: .system(size: isCompact ? 130 : 170, weight: .heavy, design: .rounded),
+                LogoImage(url: channel.logo, width: isBesideList ? 420 : 480, height: isBesideList ? 260 : 300,
+                          placeholderFont: .system(size: isBesideList ? 130 : 170, weight: .heavy, design: .rounded),
                           placeholder: ChannelArt.letters(channel.name))
                     .foregroundStyle(.white.opacity(0.9))
                     .shadow(color: .white.opacity(0.25), radius: 30)   // for a black logo
-                    .padding(.top, isCompact ? 120 : 170)
-                    .padding(.trailing, 150)
+                    .frame(width: isBesideList ? Self.sideWidth : nil)
+                    .padding(.top, isBesideList ? 330 : 170)
+                    .padding(.trailing, isBesideList ? 90 : 150)
             }
         }
         .task(id: "\(channel.id)|\(picture?.absoluteString ?? "")") {
