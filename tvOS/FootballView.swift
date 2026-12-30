@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Football matches on now and in the next two days, whichever channel they are on.
+/// Matches on now and in the next two days, whichever channel they are on.
 struct FootballView: View {
     private struct Key: Hashable {
         let source: Source.ID?
@@ -45,6 +45,7 @@ struct FootballView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 34) {
                         filters(sections)
+                        if schedule.preferences.sports.count > 1 { sportFilter }
                         ForEach(visible, id: \.title) { section in
                             Text(section.title).font(.headline)
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 36), count: 3), spacing: 36) {
@@ -69,6 +70,8 @@ struct FootballView: View {
             }
             .navigationDestination(item: $details) { MatchChannels(matchID: $0.id) }
         }
+        .onChange(of: library.linked?.at, initial: true) { openLinked() }
+        .onChange(of: schedule.matches) { openLinked() }
         .fullScreenCover(isPresented: $showTeams) { TeamPicker(schedule: schedule) }
         .fullScreenCover(isPresented: $showOptions) { FootballOptions(preferences: prefs).background(Backdrop()) }
         .alert("Match Reminder", isPresented: Binding(get: { prefs.problem != nil }, set: { if !$0 { prefs.problem = nil } })) {
@@ -82,6 +85,36 @@ struct FootballView: View {
             await schedule.update(source: library.currentSource, channels: library.index.channels,
                                   guide: library.guide, force: force)
         }
+    }
+
+    /// Plays the match picked on the Home Screen, or lists its channels before it is on. When the
+    /// app has only just started, the matches take a moment to arrive.
+    private func openLinked() {
+        guard let linked = library.linked else { return }
+        guard Date().timeIntervalSince(linked.at) < 60 else { library.linked = nil; return }
+        guard let match = schedule.match(linked.id) else { return }
+        library.linked = nil
+        if match.isWatchable(at: Date()) {
+            library.watch(match)
+        } else {
+            library.stopWatching()
+            details = match
+        }
+    }
+
+    private var sportFilter: some View {
+        let prefs = schedule.preferences
+        return HStack(spacing: 20) {
+            Button("All Sports") { prefs.onlySport = nil }
+                .buttonStyle(ChipStyle(isOn: prefs.onlySport == nil))
+            ForEach(prefs.sports) { sport in
+                Button { prefs.onlySport = sport } label: { Label(sport.title, systemImage: sport.icon) }
+                    .buttonStyle(ChipStyle(isOn: prefs.onlySport == sport))
+                    .accessibilityAddTraits(prefs.onlySport == sport ? .isSelected : [])
+            }
+        }
+        .font(.caption)
+        .focusSection()
     }
 
     private func filters(_ sections: [(title: String, matches: [Match])]) -> some View {
@@ -165,7 +198,7 @@ struct FootballView: View {
                     else { refreshCount += 1 }
                 }
             }
-        } else if schedule.preferences.onlyMine || period != .all {
+        } else if schedule.preferences.onlyMine || schedule.preferences.onlySport != nil || period != .all {
             ContentUnavailableView {
                 Label(schedule.preferences.onlyMine ? "No Matches for My Teams" : "No Matches in This Period",
                       systemImage: "line.3.horizontal.decrease.circle")
@@ -178,6 +211,7 @@ struct FootballView: View {
                 }
                 Button("Show All Matches") {
                     schedule.preferences.onlyMine = false
+                    schedule.preferences.onlySport = nil
                     period = .all
                 }
             }

@@ -2,7 +2,8 @@ import SwiftUI
 
 /// Full-screen playback, driven by the Siri Remote:
 /// - click up / down: next / previous channel · swipe down: stream details
-/// - left / right: skip in a film; left on live TV opens the channel list
+/// - left / right: skip in a film; on live TV left opens the channel list, and a click on
+///   the right goes back to the channel before this one
 /// - select: controls · play/pause: pause · back: close the controls, then the player
 struct PlayerScreen: View {
     private enum Panel: Hashable {
@@ -87,6 +88,7 @@ struct PlayerScreen: View {
         .animation(.easeInOut(duration: 0.2), value: panel)
         .animation(.easeOut(duration: 0.25), value: showDetails)
         .onPlayPauseCommand {
+            if library.watchReminder() { return }
             player.togglePlayPause()
             flashInfo()
         }
@@ -132,7 +134,7 @@ struct PlayerScreen: View {
             case .up: if showDetails { showDetails = false } else { library.zap(by: 1) }
             case .down: moveDown()
             case .left: if canSkip { skip(-1) } else { open(.channels) }
-            case .right: if canSkip { skip(1) } else { flashInfo() }
+            case .right: if canSkip { skip(1) } else { moveRight() }
             @unknown default: break
             }
         }
@@ -145,6 +147,15 @@ struct PlayerScreen: View {
             // A click can be reported here just before the watcher sees it.
             try? await Task.sleep(for: .milliseconds(40))
             if arrows.isClick() { library.zap(by: -1) } else { showDetails = true }
+        }
+    }
+
+    /// A swipe is too easily made by accident to change the channel.
+    private func moveRight() {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(40))
+            if arrows.isClick(once: true) { library.switchToPrevious() }
+            flashInfo()
         }
     }
 
@@ -258,9 +269,13 @@ struct PlayerScreen: View {
     private var controls: some View {
         HStack(spacing: 14) {
             control("channels", "Channels", "list.bullet") { open(.channels) }
+            if let previous = library.previousChannel {
+                control("previous", "Last Channel", "arrow.uturn.backward") { library.switchToPrevious() }
+                    .accessibilityValue(previous.name)
+            }
             if let channel = library.watching {
                 let starred = library.isFavorite(channel)
-                control("favorite", "Favorite", starred ? "star.fill" : "star") {
+                control("favorite", "Favorite", starred ? "star.fill" : "star", iconOnly: true) {
                     library.toggleFavorite(channel)
                 }
             }
@@ -281,7 +296,7 @@ struct PlayerScreen: View {
         .focusSection()
     }
 
-    /// The last two are icons only, so that the row still fits when there are subtitles.
+    /// Some are icons only, so that the row still fits when there are subtitles.
     private func control(_ id: String, _ title: String, _ icon: String, iconOnly: Bool = false,
                          action: @escaping () -> Void) -> some View {
         Button(action: action) {

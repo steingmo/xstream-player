@@ -649,9 +649,15 @@ enum Xtream {
         .sorted { $0.start < $1.start }
     }
 
+    #if os(tvOS)
+    static let guideLength = 40   // the Guide tab shows the whole evening
+    #else
+    static let guideLength = 12
+    #endif
+
     /// Now/next for one live channel. get_short_epg is a single small request per channel;
     /// the alternative (xmltv.php) is a multi-megabyte dump of the entire portal.
-    static func epg(_ s: Server, streamID: String, limit: Int = 12) async throws -> [Programme] {
+    static func epg(_ s: Server, streamID: String, limit: Int = guideLength) async throws -> [Programme] {
         let data = try await fetch(s, "get_short_epg", "&stream_id=\(streamID)&limit=\(limit)")
         return parseEPG(data)
     }

@@ -6,10 +6,11 @@ import UIKit.UIGestureRecognizerSubclass
 final class ArrowPresses {
     fileprivate(set) var last = Date.distantPast
 
-    /// Also true while the edge is held, which repeats the move without a new press.
-    func isClick() -> Bool {
+    /// Also true while the edge is held, which repeats the move without a new press, unless
+    /// `once` is set.
+    func isClick(once: Bool = false) -> Bool {
         guard Date().timeIntervalSince(last) < 0.6 else { return false }
-        last = Date()
+        last = once ? .distantPast : Date()
         return true
     }
 }
@@ -67,7 +68,7 @@ struct RemoteWatcher: UIViewRepresentable {
             self.arrows = arrows
             super.init(target: nil, action: nil)
             allowedTouchTypes = []
-            allowedPressTypes = [UIPress.PressType.upArrow, .downArrow].map { NSNumber(value: $0.rawValue) }
+            allowedPressTypes = [UIPress.PressType.upArrow, .downArrow, .rightArrow].map { NSNumber(value: $0.rawValue) }
             cancelsTouchesInView = false
         }
 

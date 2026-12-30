@@ -35,11 +35,13 @@ struct SettingsView: View {
                     Text("Automatic Backup Channel tries another quality if live TV freezes. To match frame rates, also enable Match Frame Rate in Apple TV Settings under Video and Audio → Match Content.")
                 }
 
-                serverSection
-                backupSection
                 Section {
+                    NavigationLink("Sports") { SportsSettings(preferences: library.football.preferences) }
                     NavigationLink("TV Guide") { GuideSettings() }
                 }
+
+                serverSection
+                backupSection
                 if let account = library.accountInfo { accountSection(account) }
 
                 Section("Start") {
@@ -202,6 +204,26 @@ struct SettingsView: View {
     private static var version: String {
         let info = Bundle.main.infoDictionary
         return "\(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"
+    }
+}
+
+private struct SportsSettings: View {
+    let preferences: FootballPreferences
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(Sport.allCases) { sport in
+                    Toggle(isOn: Binding(get: { preferences.sports.contains(sport) },
+                                         set: { preferences.choose(sport, $0) })) {
+                        Label(sport.title, systemImage: sport.icon)
+                    }
+                }
+            } footer: {
+                Text("Football comes from fixture lists. The other sports are found in the TV guide, so they need a guide that lists them: your provider's own, or a country chosen under TV Guide. Some guides don't say what is live, so a replay can show up.")
+            }
+        }
+        .navigationTitle("Sports")
     }
 }
 

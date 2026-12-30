@@ -8,6 +8,11 @@ import Observation
 final class Library {
     private static let selectedKey = "selectedSource"
 
+    private struct Pick {
+        let channel: Channel
+        let list: [Channel]
+    }
+
     private(set) var sources = Store.load()
     private(set) var selectedID: Source.ID?
     private(set) var index = ChannelIndex.empty
@@ -29,6 +34,9 @@ final class Library {
     /// The list the channel was picked from, frozen so that changing channel steps through a
     /// stable order even while Recent reshuffles itself underneath.
     private(set) var zapList: [Channel] = []
+
+    /// A match picked on the Apple TV's Home Screen, until the Football tab has found it.
+    var linked: (id: Match.ID, at: Date)?
 
     /// The "manage from a computer" screen is up.
     var isManaging = false
@@ -52,6 +60,9 @@ final class Library {
     @ObservationIgnored private var replayOnReturn = false
     /// The entry of `zapList` that was chosen, which a backup channel may be standing in for.
     private(set) var zapID: Channel.ID?
+    /// The live channel on now and the one before it, each with the list it was picked from.
+    private var opened: Pick?
+    private var beforeThat: Pick?
     @ObservationIgnored private var freezeTask: Task<Void, Never>?
     /// Entries that froze, so a bad evening doesn't go round in circles between two of them.
     @ObservationIgnored private var frozen: [Channel.ID: Date] = [:]
@@ -137,6 +148,8 @@ final class Library {
     func load() async {
         if loadedID != selectedID {
             loadedID = selectedID
+            opened = nil
+            beforeThat = nil
             allChannels = []
             accountInfo = nil
             group = ChannelIndex.allGroup
@@ -313,6 +326,10 @@ final class Library {
             Recents.record(selectedID, channelName: channel.name, in: &recentsStore)
             Recents.save(recentsStore)
             rebuildRecents()
+            if !channel.id.hasPrefix("vod-"), opened?.channel.id != channel.id {
+                beforeThat = opened
+                opened = Pick(channel: channel, list: zapList)
+            }
         }
         if let server = currentServer {
             Task { await guide.load(channel, from: server) }
@@ -333,6 +350,36 @@ final class Library {
                 if !Task.isCancelled { playError = error.localizedDescription }
             }
         }
+    }
+
+    /// The channel to go back to: the one before this, or the last one while a film is on.
+    var previousChannel: Channel? {
+        (opened?.channel.id == zapID ? beforeThat : opened)?.channel
+    }
+
+    func switchToPrevious() {
+        guard let pick = opened?.channel.id == zapID ? beforeThat : opened else { return }
+        watch(pick.channel, from: pick.list)
+    }
+
+    func watch(_ match: Match) {
+        let ranked = football.preferences.ranked(match, at: guide.clock, favorite: isFavorite)
+        if let first = ranked.channels.first { watch(first, from: ranked.channels) }
+    }
+
+    /// The match a banner is about, unless it is what is on already.
+    func match(for reminder: MatchReminder) -> Match? {
+        guard let match = football.match(reminder.id), !match.channels.isEmpty,
+              !match.channels.contains(where: { $0.id == watching?.id }) else { return nil }
+        return match
+    }
+
+    /// Goes to the match in the banner. False when there is no banner to act on.
+    func watchReminder() -> Bool {
+        guard let match = football.preferences.visibleReminders.lazy.compactMap(match(for:)).first else { return false }
+        football.preferences.dismissReminders()
+        watch(match)
+        return true
     }
 
     func zap(by offset: Int) {

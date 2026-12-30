@@ -11,6 +11,14 @@
   <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
   <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <!-- Matches on the Home Screen open the app with this -->
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>com.steingrimosa.xstream.tv</string>
+      <key>CFBundleURLSchemes</key><array><string>com.steingrimosa.xstream.tv</string></array>
+    </dict>
+  </array>
   <key>LSRequiresIPhoneOS</key><true/>
   <key>UILaunchScreen</key><dict/>
   <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>

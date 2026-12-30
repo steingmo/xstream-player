@@ -14,7 +14,8 @@ struct CountryGuide: Sendable {
     var stations: [String: Station] = [:]
     var byName: [String: Set<String>] = [:]
     var listings: [String: [Programme]] = [:]
-    var football: [String: [Broadcast]] = [:]
+    /// Football and the other sports.
+    var matches: [String: [Broadcast]] = [:]
     private(set) var sortedStations: [Station] = []
 
     static func normalized(_ name: String, country: String) -> String {
@@ -54,8 +55,11 @@ struct CountryGuide: Sendable {
             listings[key, default: []].append(programme)
             if let match = FootballFinder.broadcast(channelKey: key, start: item.start, stop: item.stop,
                 title: item.title, subtitle: item.subtitle, summary: item.summary,
+                categories: item.categories, isRepeat: item.isRepeat)
+                ?? SportFinder.broadcast(channelKey: key, start: item.start, stop: item.stop,
+                title: item.title, subtitle: item.subtitle, summary: item.summary,
                 categories: item.categories, isRepeat: item.isRepeat) {
-                football[key, default: []].append(match)
+                matches[key, default: []].append(match)
             }
         }
         guard !listings.isEmpty else { throw Err("No current or upcoming programmes.") }
@@ -100,15 +104,15 @@ struct GuideIndex: Sendable {
     }
 
     func broadcasts(for channels: [Channel], source: Source.ID) -> [Broadcast] {
-        guard countries.values.contains(where: { !$0.football.isEmpty }) else { return [] }
+        guard countries.values.contains(where: { !$0.matches.isEmpty }) else { return [] }
         var results: [Broadcast] = []
         for channel in channels {
             if Task.isCancelled { return [] }
             guard let station = station(channel, source: source),
-                  let games = countries[station.country]?.football[station.xmlID.lowercased()] else { continue }
+                  let games = countries[station.country]?.matches[station.xmlID.lowercased()] else { continue }
             for game in games {
                 results.append(Broadcast(channelKey: Broadcast.key(for: channel), name: game.name,
-                                         detail: game.detail, start: game.start, stop: game.stop, isLive: game.isLive))
+                                         detail: game.detail, start: game.start, stop: game.stop, isLive: game.isLive, sport: game.sport))
             }
         }
         return results

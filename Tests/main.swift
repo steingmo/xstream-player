@@ -290,7 +290,8 @@ assert(ssmain[0].start == utc.date(from: "2027-01-01T12:00:00Z")! && ssmain[0].s
 assert(eventsPage.programmes["epl1"]![0].stop == utc.date(from: "2027-01-01T14:00:00Z")!)
 assert(ssmain[2].start == utc.date(from: "2027-01-02T15:00:00Z")!)
 assert(eventsPage.programmes["ractv"]![0].start == utc.date(from: "2027-01-02T01:15:00Z")!)   // past midnight
-assert(Set(eventsPage.broadcasts.map(\.name)) == ["Hearts – Hibernian", "Man Utd – Brighton & Hove Albion"])   // no NFL, no cricket
+assert(Set(eventsPage.broadcasts.filter { $0.sport == nil }.map(\.name)) == ["Hearts – Hibernian", "Man Utd – Brighton & Hove Albion"])   // no NFL, no cricket
+assert(eventsPage.broadcasts.filter { $0.sport != nil }.map { "\($0.name) \($0.sport!)" } == ["World Championship darts"])
 let summer = PortalSchedule(html: "<h2>Saturday 14th August</h2><h4>15:00 A vs. B - EPL - EPL1</h4>", now: utc.date(from: "2027-08-14T08:00:00Z")!)
 assert(summer.programmes["epl1"]![0].start == utc.date(from: "2027-08-14T14:00:00Z")!)
 let nextDay = PortalSchedule(html: "<h2>Saturday 2nd January</h2><h4>15:00 X vs. Y - EPL - EPL2</h4>", now: utc.date(from: "2027-01-02T01:00:00Z")!)
@@ -377,6 +378,40 @@ assert(try! JSONDecoder().decode(ServerBackup.self, from: JSONEncoder().encode(b
 assert(refreshRate(forFPS: 25) == 50 && refreshRate(forFPS: 49.95) == 50)   // no switch between these
 assert(refreshRate(forFPS: 23.98) == 23.976 && refreshRate(forFPS: 29.97) == 59.94)
 assert(refreshRate(forFPS: 0) == nil && refreshRate(forFPS: 37) == nil && refreshRate(forFPS: 90_000) == nil)
+
+// The frame rate stays on screen while Apple's player measures it unevenly.
+var steady = SteadyFPS()
+for fps in [3.0, 14, 21, 24.9, 25.1, 24.95, 25] { steady.add(fps) }
+assert(steady.value == 0)                                            // still climbing
+for fps in [25.02, 25, 22, 0, 0, 0, 0, 0, 0, 24.8, 17, 25] { steady.add(fps); assert(steady.value == 25) }
+for fps in [50.1, 49.9, 50, 50, 50] { steady.add(fps) }
+assert(steady.value == 50)                                           // the stream really changed
+
+
+// Apple TV: the guide's boxes and where left and right lead.
+do {
+    let eight = Date(timeIntervalSince1970: 1_798_315_200)               // on the hour
+    func at(_ minutes: Double) -> Date { eight.addingTimeInterval(minutes * 60) }
+    func show(_ from: Double, _ to: Double) -> Programme {
+        Programme(id: "\(from)", title: "", summary: "", start: at(from), stop: at(to))
+    }
+    let evening = [show(-20, 45), show(40, 60), show(100, 220)]          // overlaps by five minutes, then a hole
+    let cells = GuideGrid.cells(evening, from: at(0), to: at(150))
+    assert(cells.map(\.start) == [0, 45, 60, 90, 100].map(at) && cells.last?.stop == at(150), "\(cells)")
+    assert(cells.map { $0.programme != nil } == [true, true, false, false, true])
+    assert(GuideGrid.cells([], from: at(0), to: at(150)).count == 5)
+
+    var time = at(10), seen: [Date] = []
+    for _ in 1...5 { time = GuideGrid.later(than: time, in: evening, latest: at(200)); seen.append(time) }
+    assert(seen == [45, 60, 90, 100, 200].map(at), "\(seen)")           // stops at the end of the guide
+    seen = []
+    for _ in 1...5 { time = GuideGrid.earlier(than: time, in: evening, earliest: at(10)); seen.append(time) }
+    assert(seen == [90, 60, 40, 10, 10].map(at), "\(seen)")             // never before now
+
+    assert(GuideGrid.window(showing: at(100), from: at(0)) == at(0))
+    assert(GuideGrid.window(showing: at(125), from: at(0)) == at(90))
+    assert(GuideGrid.window(showing: at(40), from: at(90)) == at(30))
+}
 
 // Apple TV: finding football in a portal's guide.
 let kickOff = XMLTV.date("20261226150000 +0000")!
@@ -680,6 +715,63 @@ await MainActor.run {
         let due = kickOff - Double(minutes * 60)
         assert(!reminder.isDue(at: due - 1) && reminder.isDue(at: due) && !reminder.isDue(at: kickOff))
     }
+}
+
+// Other sports, which only the guides know of.
+func other(_ title: String, _ subtitle: String = "", _ summary: String = "", category: String = "Sport", minutes: Double = 120) -> String? {
+    SportFinder.broadcast(channelKey: "x", start: kickOff, stop: kickOff + minutes * 60, title: title, subtitle: subtitle,
+                          summary: summary, categories: category.components(separatedBy: "|")).map { "\($0.name)/\($0.detail)" }
+}
+check(other("Final 4: Sønderjyske-Viborg, semifinale (k)", category: "Håndbold|Sport", minutes: 45), "Sønderjyske – Viborg/Handball · Final 4")
+check(other("Final 4: TBA-TBA, finale (k)", category: "Håndbold|Sport", minutes: 45), nil)
+check(other("Ligahåndbold: Studiet", category: "Håndbold|Sport", minutes: 45), nil)
+check(other("Kvindeligaen", category: "Håndbold|Sport", minutes: 45), "Kvindeligaen/Handball")
+check(other("Live World Darts Championship"), "World Darts Championship/Darts")
+check(other("World Darts Championship Hlts"), nil)
+check(other("Darts Gold: Taylor v Barneveld"), nil)
+check(other("NHL Hockey", "Edmonton Oilers at Pittsburgh Penguins", minutes: 180), "Edmonton Oilers – Pittsburgh Penguins/Ice Hockey · NHL Hockey")
+check(other("NHL Hockey", "Edmonton Oilers at Pittsburgh Penguins"), nil)       // cut down, so a replay
+check(other("Basketball: NBA - Denver Nuggets-Miami Heat", minutes: 150), "Denver Nuggets – Miami Heat/Basketball")
+check(other("Ishockey: Junior-VM", minutes: 180), "Junior-VM/Ice Hockey")
+check(other("World Darts Championship – Day 17 Session 1"), "World Darts Championship - Day 17 Session 1/Darts")
+check(other("Bullseye", "", "Darts quiz.", category: "Entertainment"), nil)
+check(other("Badminton: Danmark-Kina", category: "Tennis/badminton|Sport"), nil)
+
+func event(_ channel: String, _ name: String, after minutes: Double, length: Double = 45, isLive: Bool = false, _ sport: Sport) -> Broadcast {
+    Broadcast(channelKey: channel, name: name, detail: "", start: kickOff + minutes * 60, stop: kickOff + (minutes + length) * 60,
+              isLive: isLive, sport: sport)
+}
+var universal = Calendar(identifier: .gregorian)
+universal.timeZone = TimeZone(identifier: "UTC")!
+let halves = SportFinder.matches([
+    event("tv3", "Odense – Viborg", after: 0, .handball), event("tv3", "Odense – Viborg", after: 45, .handball),
+    event("tv3", "Odense – Viborg", after: 300, .handball),                                         // shown again
+    event("sky", "World Darts Championship", after: 180, length: 240, isLive: true, .darts),
+    event("tv3", "PDC World Darts Championship", after: 210, length: 240, .darts),                  // the same evening
+    event("sky", "World Darts Championship", after: 1000, length: 240, .darts),                     // the replay
+    event("gone", "Kiel – Aalborg", after: 0, .handball)], channels: sports, calendar: universal)
+assert(halves.map(\.name) == ["Odense – Viborg", "World Darts Championship"], "\(halves.map(\.name))")
+assert(halves[0].start == kickOff && halves[0].stop == kickOff + 5400 && halves[0].sport == .handball)
+assert(Set(halves[1].channels.map(\.id)) == ["live-1", "live-2", "live-3"])
+assert(FootballFinder.matches([event("tv3", "Odense – Viborg", after: 0, .handball)], channels: sports).allSatisfy { !$0.name.contains("Odense") })
+
+MainActor.assumeIsolated {
+    let name = "xstream-sports-\(UUID())"
+    let defaults = UserDefaults(suiteName: name)!
+    defer { defaults.removePersistentDomain(forName: name) }
+    // What was saved before there were other sports has to survive.
+    defaults.set(Data(#"{"teams":["HB"],"country":"DK","reminders":[]}"#.utf8), forKey: "footballPreferences.v1")
+    let prefs = FootballPreferences(defaults: defaults)
+    assert(prefs.teams == ["HB"] && prefs.sports == [.football])
+    prefs.choose(.darts, true)
+    prefs.onlySport = .darts
+    prefs.choose(.handball, true)
+    assert(FootballPreferences(defaults: defaults).sports == [.football, .handball, .darts])
+    prefs.choose(.darts, false)
+    assert(prefs.onlySport == nil)
+    prefs.choose(.handball, false)
+    prefs.choose(.football, false)
+    assert(prefs.sports == [.football])                              // never none
 }
 
 print("ok — \(cs.count) channels parsed, all checks passed")

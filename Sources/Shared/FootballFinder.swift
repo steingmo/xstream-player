@@ -1,15 +1,17 @@
 import Foundation
 
-/// A football match found in the guide of one channel.
+/// A match found in the guide of one channel.
 struct Broadcast: Codable, Equatable, Sendable {
     /// The guide's own name for the channel, or `Broadcast.key(for:)` where a channel was asked directly.
     let channelKey: String
     let name: String
     let detail: String
     let start: Date
-    let stop: Date
+    var stop: Date
     /// Whether the guide itself says so. Most guides list replays exactly like the match itself.
     var isLive: Bool
+    /// Nil for football, as in the files saved before there were others.
+    var sport: Sport?
 
     static func key(for channel: Channel) -> String { "channel:\(channel.id)" }
 }
@@ -23,6 +25,7 @@ struct Match: Identifiable, Hashable, Sendable {
     let start: Date?
     let stop: Date?
     let channels: [Channel]
+    var sport = Sport.football
 
     /// "Premier League · Sky Sports Main Event and 5 more"
     var subtitle: String {
@@ -67,17 +70,17 @@ enum FootballFinder {
         "basket", "nba", "hockey", "nhl", "handball", "handbold", "handboll", "hondbolt", "volley", "tennis", "snooker",
         "boxing", "mma", "ufc", "wwe", "baseball", "netball", "futsal", "esport", "motogp", "formula",
     ]
-    private static let notLive = [
+    static let notLive = [
         "highlight", "replay", "repeat", "classic", "rewind", "review", "preview", "magazine", "genudsend", "reprise",
         "wiederholung", "resume", "sammendrag", "zusammenfassung", "best of", "greatest", "documentary", "goals", "(r)",
     ]
     /// How guides say that a match is shown as it is played.
-    private static let liveWords = [
+    static let liveWords = [
         "live", "direkt", "en direct", "diretta", "ao vivo", "em direto", "na zywo", "uzivo", "v zivo", "canli",
         "beint", "beinlei", "прямая трансляция",
     ]
     /// Some portals write it in small raised letters after the title.
-    private static let raisedLive = "ᴸᶦᵛᵉ"
+    static let raisedLive = "ᴸᶦᵛᵉ"
     private static let notTeams = [
         "live", "studio", "news", "show", "round", "runde", "spieltag", "matchday", "jornada", "journee", "season",
         "episode", "part", "final", "semi", "group", "week", "the", "football", "soccer", "sport", "sports", "today",
@@ -128,7 +131,7 @@ enum FootballFinder {
 
     /// Folded text to look words up in. Short ones have to be whole words, so "nba" isn't found
     /// inside another one.
-    private struct Words {
+    struct Words {
         let text: String
         let whole: Set<Substring>
 
@@ -219,7 +222,7 @@ enum FootballFinder {
         return out
     }
 
-    private static func team(_ words: [Substring]) -> String? {
+    static func team(_ words: [Substring]) -> String? {
         var words = words
         if let first = words.first, fold(String(first)).filter(\.isLetter) == "live" { words.removeFirst() }
         var name = words.joined(separator: " ")
@@ -271,6 +274,7 @@ enum FootballFinder {
     /// guide knows of has to be marked as live there, or the list fills up with replays.
     static func matches(_ broadcasts: [Broadcast], fixtures: [Fixture] = [], channels: [Channel]) -> [Match] {
         var byKey: [String: [Channel]] = [:]
+        let broadcasts = broadcasts.filter { $0.sport == nil }   // the rest are SportFinder's
         let wanted = Set(broadcasts.map(\.channelKey))
         var named: [Draft] = []
         for channel in channels where !channel.id.hasPrefix("vod-") {
@@ -359,7 +363,7 @@ enum FootballFinder {
         return "\(teams.home) – \(teams.away)"
     }
 
-    private static func ordered(_ channels: [Channel]) -> [Channel] {
+    static func ordered(_ channels: [Channel]) -> [Channel] {
         // A match can be on in thirty countries. These are the ones a Faroese viewer looks for.
         let near = ["FO", "UK", "DK", "NO", "SE", "IS"]
         var seen = Set<Channel.ID>()

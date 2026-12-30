@@ -33,7 +33,7 @@ struct MatchCard: View {
         Button(action: plays ? watch : details) {
             VStack(spacing: 0) {
                 HStack {
-                    Text(match.detail.isEmpty ? "Football" : match.detail).lineLimit(1)
+                    Text(match.detail.isEmpty ? match.sport.title : match.detail).lineLimit(1)
                     Spacer()
                     MatchBadges(preferences: preferences, match: match)
                 }

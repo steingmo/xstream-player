@@ -29,7 +29,7 @@ struct XstreamTVApp: App {
 }
 
 enum TVTab: Hashable {
-    case home, channels, football, search, settings
+    case home, channels, guide, football, search, settings
 }
 
 private struct FixtureKey: Equatable {
@@ -55,8 +55,11 @@ struct RootView: View {
                     BrowseView()
                         .tabItem { Label("Channels", systemImage: "list.and.film") }
                         .tag(TVTab.channels)
+                    GuideView()
+                        .tabItem { Label("Guide", systemImage: "calendar.day.timeline.left") }
+                        .tag(TVTab.guide)
                     FootballView()
-                        .tabItem { Label("Football", systemImage: "soccerball") }
+                        .tabItem { sportsLabel }
                         .tag(TVTab.football)
                     SearchView()
                         .tabItem { Label("Search", systemImage: "magnifyingglass") }
@@ -75,15 +78,22 @@ struct RootView: View {
             }
         }
         .background(Backdrop())
+        .background(TopShelfWriter())
         .preferredColorScheme(.dark)
-        .overlay(alignment: .top) { KickoffBanner(preferences: library.football.preferences) }
+        .overlay(alignment: .top) { KickoffBanner() }
+        .onOpenURL { link in
+            guard let id = TopShelfFeed.matchID(in: link) else { return }
+            library.linked = (id, Date())
+            tab = .football
+        }
+        .onPlayPauseCommand { _ = library.watchReminder() }
         .task(id: library.loadKey) { await library.load() }
         .fullScreenCover(isPresented: Binding(
             get: { library.watching != nil },
             set: { if !$0 { library.stopWatching() } }
         )) {
             PlayerScreen().environment(library)
-                .overlay(alignment: .top) { KickoffBanner(preferences: library.football.preferences) }
+                .overlay(alignment: .top) { KickoffBanner().environment(library) }
         }
         .fullScreenCover(isPresented: Binding(
             get: { library.isManaging },
@@ -96,8 +106,17 @@ struct RootView: View {
         }
     }
 
+    private var sportsLabel: some View {
+        let sports = library.football.preferences.sports
+        return sports.count == 1 ? Label(sports[0].title, systemImage: sports[0].icon)
+            : Label("Sports", systemImage: "trophy")
+    }
+
     private var needsFixtures: Bool {
-        !library.isLoading && (tab == .search || (tab == .home && !library.football.preferences.teams.isEmpty))
+        guard !library.isLoading, tab != .football else { return false }
+        let prefs = library.football.preferences
+        // A reminder needs the match's channels to take anyone there.
+        return tab == .search || (tab == .home && !prefs.teams.isEmpty) || !prefs.reminders.isEmpty
     }
 
     private var welcome: some View {
@@ -147,13 +166,31 @@ extension Source {
 }
 
 private struct KickoffBanner: View {
-    let preferences: FootballPreferences
+    @Environment(Library.self) private var library
 
+    /// Play/Pause goes to the first match there is a channel for. A button would have to take
+    /// focus from whatever the viewer is doing.
     var body: some View {
+        let items = library.football.preferences.visibleReminders
+        let target = items.first { library.match(for: $0) != nil }?.id
         VStack {
-            ForEach(preferences.visibleReminders) { item in
-                Label("\(item.name) · Kick-off at \(item.start.formatted(date: .omitted, time: .shortened))", systemImage: "bell.fill")
-                    .foregroundStyle(.white).padding(24).background(Color(hex: 0x23264A), in: Capsule())
+            ForEach(items) { item in
+                HStack(spacing: 28) {
+                    Label(item.start <= Date() ? "\(item.name) · Starting now"
+                          : "\(item.name) · Starts at \(item.start.formatted(date: .omitted, time: .shortened))",
+                          systemImage: "bell.fill")
+                    if item.id == target {
+                        HStack(spacing: 12) {
+                            Image(systemName: "playpause.fill")
+                            Text("Watch").bold()
+                        }
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 24).padding(.vertical, 10)
+                        .background(.white, in: Capsule())
+                        .accessibilityLabel("Press Play/Pause to watch")
+                    }
+                }
+                .foregroundStyle(.white).padding(24).background(Color(hex: 0x23264A), in: Capsule())
             }
         }
         .padding()

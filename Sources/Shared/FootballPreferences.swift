@@ -28,6 +28,8 @@ final class FootballPreferences {
         var teams: [String] = []
         var country = ""
         var reminders: [MatchReminder] = []
+        /// Optional, or settings from before it was here couldn't be read.
+        var sports: [Sport]?
     }
 
     private let defaults: UserDefaults
@@ -37,6 +39,8 @@ final class FootballPreferences {
     }
     private var failures: [URL: Date] = [:]
     var onlyMine = false
+    /// Narrows the page to one of the chosen sports.
+    var onlySport: Sport?
     var problem: String?
     private(set) var scheduling = false
 
@@ -50,6 +54,15 @@ final class FootballPreferences {
         get { saved.country }
         set { saved.country = newValue }
     }
+    /// Always at least one, in the order of the settings.
+    var sports: [Sport] { saved.sports ?? [.football] }
+
+    func choose(_ sport: Sport, _ isOn: Bool) {
+        let chosen = Sport.allCases.filter { $0 == sport ? isOn : sports.contains($0) }
+        saved.sports = chosen.isEmpty ? [.football] : chosen
+        if let onlySport, !sports.contains(onlySport) { self.onlySport = nil }
+    }
+
     var teams: [String] { saved.teams }
     var reminders: [MatchReminder] { saved.reminders }
 
@@ -89,26 +102,30 @@ final class FootballPreferences {
             return (channel, score)
         }.sorted { $0.1 > $1.1 }.map(\.0)
         return Match(id: match.id, name: match.name, detail: match.detail,
-                     start: match.start, stop: match.stop, channels: channels)
+                     start: match.start, stop: match.stop, channels: channels, sport: match.sport)
     }
 
     #if os(tvOS)
     private(set) var visibleReminders: [MatchReminder] = []
     private var shown: Set<String> = []
 
+    func dismissReminders() { visibleReminders = [] }
+
+    // Shown at the chosen time and once more at kick-off, when most people want to change channel.
     // The root owns this task even when the player covers the football page.
     func presentReminders() async {
         defer { visibleReminders = [] }
         while !Task.isCancelled {
             let now = Date()
-            let pending = reminders.filter { !shown.contains($0.id) && $0.start > now }
-            let due = pending.filter { $0.isDue(at: now) }
-            if !due.isEmpty {
-                visibleReminders = due
-                shown.formUnion(due.map(\.id))
+            let early = reminders.filter { !shown.contains($0.id) && $0.start > now }
+            let starting = reminders.filter { !shown.contains($0.id + "/start") && $0.start > now - 5 * 60 }
+            let due = early.filter { $0.isDue(at: now) }, started = starting.filter { $0.start <= now }
+            if !due.isEmpty || !started.isEmpty {
+                visibleReminders = started + due
+                shown.formUnion(due.map(\.id) + started.map { $0.id + "/start" })
                 try? await Task.sleep(for: .seconds(20))
                 visibleReminders = []
-            } else if let next = pending.map(\.fireDate).min() {
+            } else if let next = (early.map(\.fireDate) + starting.map(\.start)).min() {
                 try? await Task.sleep(for: .seconds(next.timeIntervalSince(now)))
             } else { return }
         }
@@ -147,7 +164,7 @@ final class FootballPreferences {
             return
         }
         #else
-        shown.remove(match.id)
+        shown.subtract([match.id, match.id + "/start"])
         guard reminder.fireDate > Date() else { problem = "Choose a shorter reminder time."; return }
         #endif
         saved.reminders = (reminders.filter { $0.id != match.id && $0.start > Date() } + [reminder])

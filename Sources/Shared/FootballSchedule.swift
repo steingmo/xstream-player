@@ -12,6 +12,8 @@ final class FootballSchedule {
         let fetchedAt: Date
         let broadcasts: [Broadcast]
         let fixtures: [Fixture]
+        /// Missing in files from before there were other sports than football.
+        var hasSports: Bool?
     }
 
     private nonisolated static let maxAge: TimeInterval = 6 * 3600
@@ -20,7 +22,10 @@ final class FootballSchedule {
     private nonisolated static let past: TimeInterval = 4 * 86400
     private nonisolated static let maxChannelsAsked = 150
 
-    private(set) var matches: [Match] = []
+    /// In every sport, so that choosing another one shows it at once.
+    private var allMatches: [Match] = []
+    /// In the sports the viewer has chosen.
+    var matches: [Match] { allMatches.filter { preferences.sports.contains($0.sport) } }
     private(set) var isLoading = false
     private(set) var problem: String?
     private(set) var fetchedAt: Date?
@@ -34,6 +39,12 @@ final class FootballSchedule {
     @ObservationIgnored private var fixtures: [Fixture] = []
     @ObservationIgnored private var sourceID: Source.ID?
 
+    /// Finds a match by an id from earlier. The kick-off in it may have been moved since.
+    func match(_ id: Match.ID) -> Match? {
+        let name = id.components(separatedBy: "@").first
+        return matches.first { $0.id == id } ?? matches(at: Date()).first { $0.name == name }
+    }
+
     /// Every match that isn't over yet, in the order they start, whatever the page is filtered to.
     func matches(at now: Date) -> [Match] {
         matches.filter { $0.stop.map { $0 > now } ?? true }
@@ -43,7 +54,8 @@ final class FootballSchedule {
     /// The matches that aren't over yet, by day.
     func sections(at now: Date) -> [(title: String, matches: [Match])] {
         var live: [Match] = [], today: [Match] = [], tomorrow: [Match] = [], later: [Match] = [], untimed: [Match] = []
-        for match in matches where !preferences.onlyMine || preferences.follows(match) {
+        for match in matches where (!preferences.onlyMine || preferences.follows(match))
+            && (preferences.onlySport == nil || preferences.onlySport == match.sport) {
             guard let start = match.start, let stop = match.stop else { untimed.append(match); continue }
             if stop <= now { continue }
             if start <= now { live.append(match) }
@@ -70,14 +82,14 @@ final class FootballSchedule {
             sourceID = source.id
             broadcasts = []
             fixtures = []
-            matches = []
+            allMatches = []
             fetchedAt = nil
             problem = nil
             if let saved = await Self.load(source.id) {
                 guard sourceID == source.id else { return }
                 broadcasts = saved.broadcasts
                 fixtures = saved.fixtures
-                fetchedAt = saved.fetchedAt
+                fetchedAt = saved.hasSports == true ? saved.fetchedAt : nil
             }
         }
         guard !channels.isEmpty else { return }
@@ -140,7 +152,7 @@ final class FootballSchedule {
         await pair(with: channels)
         guard !Task.isCancelled, sourceID == source.id, problem == nil else { return }
         fetchedAt = Date()
-        Self.save(Saved(fetchedAt: Date(), broadcasts: broadcasts, fixtures: fixtures), source.id)
+        Self.save(Saved(fetchedAt: Date(), broadcasts: broadcasts, fixtures: fixtures, hasSports: true), source.id)
     }
 
     private func showWaiting() async {
@@ -168,12 +180,14 @@ final class FootballSchedule {
         let near = (await FixtureStore.shared.fixtures + fixtures).filter { $0.kickOff > from && $0.kickOff < to }
         portalRevision = guide?.portalRevision ?? 0
         let result = await Self.pair(broadcasts + extraBroadcasts + (guide?.portalBroadcasts ?? []), near, channels)
-        if !Task.isCancelled && result != matches { matches = result }
+        if !Task.isCancelled && result != allMatches { allMatches = result }
     }
 
     private static func pair(_ broadcasts: [Broadcast], _ fixtures: [Fixture], _ channels: [Channel]) async -> [Match] {
         await Task.detached(priority: .userInitiated) {
-            FootballFinder.matches(broadcasts, fixtures: fixtures, channels: channels)
+            (FootballFinder.matches(broadcasts, fixtures: fixtures, channels: channels)
+                + SportFinder.matches(broadcasts, channels: channels))
+                .sorted { ($0.start ?? .distantFuture, $0.name) < ($1.start ?? .distantFuture, $1.name) }
         }.value
     }
 
@@ -188,6 +202,8 @@ final class FootballSchedule {
             guide.providerProgrammes(channel).compactMap {
                 FootballFinder.broadcast(channelKey: Broadcast.key(for: channel), start: $0.start, stop: $0.stop,
                                          title: $0.title, summary: $0.summary, categories: [channel.name])
+                    ?? SportFinder.broadcast(channelKey: Broadcast.key(for: channel), start: $0.start, stop: $0.stop,
+                                             title: $0.title, summary: $0.summary)
             }
         }
     }
@@ -219,8 +235,12 @@ final class FootballSchedule {
         let work = Task.detached(priority: .utility) {
             var found: [Broadcast] = []
             XMLTV.scan(data, from: Date(), to: Date().addingTimeInterval(window),
-                       minimum: FootballFinder.minimumLength) { item in
+                       minimum: SportFinder.minimumLength) { item in
                 if let broadcast = FootballFinder.broadcast(
+                    channelKey: item.channel.lowercased(), start: item.start, stop: item.stop, title: item.title,
+                    subtitle: item.subtitle, summary: item.summary, categories: item.categories,
+                    isRepeat: item.isRepeat)
+                    ?? SportFinder.broadcast(
                     channelKey: item.channel.lowercased(), start: item.start, stop: item.stop, title: item.title,
                     subtitle: item.subtitle, summary: item.summary, categories: item.categories,
                     isRepeat: item.isRepeat) { found.append(broadcast) }

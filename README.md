@@ -136,8 +136,16 @@ the Siri Remote. Needs tvOS 17 or later, and Xcode 26 on the Mac that builds it.
    and Devices*, then in Xcode open *Window ▸ Devices and Simulators*.
 
 In the player: clicking up/down changes channel, swiping down shows the stream's details
-(codec, bitrate, buffer and so on), left opens the channel list on live TV, left/right skips
-in a film, select shows the controls, back closes them.
+(codec, bitrate, buffer and so on), left opens the channel list on live TV, clicking right
+goes back to the last channel, left/right skips in a film, select shows the controls, back
+closes them.
+
+The *Guide* page is a table of channels and times, two days ahead. Left and right move
+through time; select plays the channel, and holding select adds it to your favorites.
+
+With Zaplivo in the top row of the Home Screen, the matches of your teams and the next ones
+on show above it. Choosing one plays it, or lists its channels before it is on. The list is
+as new as the last time the app was open.
 
 The *Football* page lists the matches that are on now and in the next two days, each with the
 channels in your list that show it. Fixtures come from [liveonsat.com](https://liveonsat.com),
@@ -145,10 +153,15 @@ which names the channels of every country, and [steingmo.github.io/pl](https://s
 Matches found in an Xtream portal's own guide, or on gonna.mobi's schedule page, are added to them. Both sites are read at most
 every six hours, and only when the page is open.
 
+*Settings ▸ Sports* in Zaplivo adds handball, darts, ice hockey, basketball and tennis to the
+page, which then shows a button for each. These come only from the guides: your provider's own
+and the countries chosen under *TV Guide*. Few of those say what is live, so replays are left
+out by time of day, length and what has been shown before, and one can slip through.
+
 On both platforms, open a match to follow teams or set a reminder for the listed
 kick-off time. Zaplivo shows reminders while the app is active, including during
-playback. If you reopen it after the reminder time but before kick-off, it shows
-the reminder then. Teams, reminders and preferred region are local to each device.
+playback, and again at kick-off; Play/Pause goes straight to the match. If you reopen
+it after the reminder time but before kick-off, it shows the reminder then. Teams, reminders and preferred region are local to each device.
 In *Football Settings*, add a team by name or choose a broadcast region. *Watch*
 prioritizes favorite channels, then region and advertised quality. Recent playback
 failures lower a channel's priority for five minutes. All channels remain selectable.
@@ -167,7 +180,8 @@ Phone* shows an address and a code. The page runs only while that screen is open
 sends saved passwords to the browser. *Settings ▸ iCloud Backup* keeps the servers and
 favorites in your iCloud account, so another or a reset Apple TV can restore them.
 
-It shares `Sources/Shared` with the Mac app; everything else lives in `tvOS/`. Differences
+It shares `Sources/Shared` with the Mac app; everything else lives in `tvOS/`, and the Home
+Screen matches in `TopShelf/` and `TopShelfKit/`. Differences
 from the Mac: playlists are added by link rather than file, servers are kept in the Apple
 TV's Keychain, and there is no VLC handoff, M3U export or sync with the Mac. mpv shows
 HDR streams in SDR.

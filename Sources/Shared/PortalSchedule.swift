@@ -10,7 +10,7 @@ import Foundation
 struct PortalSchedule: Sendable {
     /// By channel code in lowercase, soonest first.
     private(set) var programmes: [String: [Programme]] = [:]
-    /// The football among them, for the Football page.
+    /// The matches among them, for the Football page.
     private(set) var broadcasts: [Broadcast] = []
 
     var isEmpty: Bool { programmes.isEmpty }
@@ -70,7 +70,9 @@ struct PortalSchedule: Sendable {
                     summary: event.category, start: event.start, stop: min(usual, next ?? usual)))
                 if let match = FootballFinder.broadcast(channelKey: code, start: event.start, stop: usual, title: event.title,
                                                         categories: [Self.competition(event.category)],
-                                                        isLive: true) {
+                                                        isLive: true)
+                    ?? SportFinder.broadcast(channelKey: code, start: event.start, stop: usual,
+                                             title: event.title, subtitle: event.category, isLive: true) {
                     broadcasts.append(match)
                 }
             }

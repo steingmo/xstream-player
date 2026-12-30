@@ -157,8 +157,7 @@ final class NativePlayer {
     private func poll(_ item: AVPlayerItem) async {
         let started = Date()
         var halfSince: Date?
-        var rate = 0.0
-        var rateCount = 0
+        var fps = SteadyFPS()
         while !Task.isCancelled {
             if item.status == .failed {
                 return end(.failed(Self.message(item.error), canPlay: hasPlayed))
@@ -167,11 +166,8 @@ final class NativePlayer {
             if !isPaused && player.timeControlStatus == .paused { player.play() }
 
             var status = read(item)
-            // The measured rate climbs for a moment at the start; wait until it holds still.
-            let measured = refreshRate(forFPS: status.fps).map(Double.init) ?? 0
-            rateCount = measured == rate ? rateCount + 1 : 0
-            rate = measured
-            if rateCount < 4 { status.fps = 0 }
+            fps.add(status.fps)
+            status.fps = fps.value
 
             if status.isPlaying && !hasPlayed {
                 hasPlayed = true
@@ -228,7 +224,9 @@ final class NativePlayer {
         }
         if let log = item.accessLog()?.events.last {
             status.bitrate = max(log.indicatedBitrate, 0)
-            status.downloadBitrate = max(log.observedBitrate, 0)
+            // The newest entry has no rate until something has been downloaded.
+            let measured = item.accessLog()?.events.last { $0.observedBitrate > 0 }
+            status.downloadBitrate = measured?.observedBitrate ?? 0
             status.droppedFrames = Int64(max(log.numberOfDroppedVideoFrames, 0))
         }
         return status

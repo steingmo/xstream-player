@@ -38,7 +38,7 @@ struct SearchView: View {
         NavigationStack {
             List {
                 if !matches.isEmpty {
-                    Section("Football") {
+                    Section("Matches") {
                         ForEach(matches) { match in
                             NavigationLink(value: match) {
                                 HStack(spacing: 28) {
