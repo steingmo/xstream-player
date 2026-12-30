@@ -35,8 +35,9 @@ struct Episode: Identifiable, Hashable, Sendable {
 
     /// The episode as something the player can open.
     func channel(of series: Channel) -> Channel {
-        Channel(id: "episode-\(id)", name: "\(series.name) · \(code)" + (title.isEmpty ? "" : " · \(title)"),
+        let episode = Channel(id: "episode-\(id)", name: "\(series.name) · \(code)" + (title.isEmpty ? "" : " · \(title)"),
                 group: series.group, logo: series.logo, url: url, notes: plot)
+        return series.source.map(episode.on) ?? episode
     }
 }
 
@@ -102,7 +103,7 @@ enum SeriesProgressStore {
     private static let key = "seriesProgress"
     static let most = 300
 
-    static func key(_ source: Source.ID, _ series: Channel) -> String { "\(source.uuidString)|\(series.id)" }
+    static func key(_ source: Source.ID, _ series: Channel) -> String { "\(source.uuidString)|\(series.ownID)" }
 
     static func load() -> [String: SeriesProgress] {
         guard let data = UserDefaults.standard.data(forKey: key) else { return [:] }
@@ -135,7 +136,7 @@ extension Xtream {
     }
 
     static func seriesDetails(_ s: Server, _ series: Channel) async throws -> SeriesDetails {
-        let id = series.id.replacingOccurrences(of: "series-", with: "")
+        let id = series.ownID.replacingOccurrences(of: "series-", with: "")
         let data = try await fetch(s, "get_series_info", "&series_id=\(id)")
         guard let details = parseSeriesDetails(data, server: s, name: series.name) else {
             throw Err("The server didn't send the episodes.")

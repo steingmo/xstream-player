@@ -562,7 +562,7 @@ private struct ZapList: View {
                     }
                     onSelect()
                 } label: {
-                    ChannelLabel(channel: channel, guide: library.guide, server: library.currentServer,
+                    ChannelLabel(channel: channel, guide: library.guide, server: library.server(of: channel),
                                  isFavorite: library.isFavorite(channel))
                 }
                 .buttonStyle(RowStyle())

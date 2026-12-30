@@ -13,6 +13,7 @@ struct StreamDetails: View {
             if let channel = library.watching {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(channel.name).font(.title3).bold().lineLimit(1)
+                    if let server = library.serverName(of: channel) { Text(server).font(.caption).foregroundStyle(.secondary) }
                     if let now = library.guide.now(channel) {
                         Text("\(now.timeSpan)   \(now.title)").font(.callout).lineLimit(1)
                         if !now.summary.isEmpty {

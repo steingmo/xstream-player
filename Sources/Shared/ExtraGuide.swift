@@ -86,8 +86,8 @@ struct GuideIndex: Sendable {
 
     static func key(_ channel: Channel, _ source: Source.ID) -> String {
         // Playlist positions change when a provider reorders the file.
-        let key = channel.id.hasPrefix("m3u-") ? "\(channel.group)\u{1f}\(channel.name)" : channel.id
-        return "\(source.uuidString)|\(key)"
+        let key = channel.id.hasPrefix("m3u-") ? "\(channel.group)\u{1f}\(channel.name)" : channel.ownID
+        return "\((channel.source ?? source).uuidString)|\(key)"
     }
 
     func station(_ channel: Channel, source: Source.ID) -> CountryGuide.Station? {
@@ -246,7 +246,8 @@ final class ExtraGuide {
             for code in codes where index.countries[code] == nil {
                 guard !Task.isCancelled else { return }
                 loading = code
-                let cached = await GuideFiles.cached(code)
+                // Seconds of work on an Apple TV, so it has to give way to the remote.
+                let cached = await Task.detached(priority: .utility) { await GuideFiles.cached(code) }.value
                 guard !Task.isCancelled else { return }
                 if let cached { index.countries[code] = cached; revision += 1 }
             }
@@ -257,7 +258,7 @@ final class ExtraGuide {
                     if !refresh, let saved = index.countries[code], Date().timeIntervalSince(saved.fetched) < 21600 { continue }
                     loading = code
                     do {
-                        let guide = try await GuideFiles.download(code)
+                        let guide = try await Task.detached(priority: .utility) { try await GuideFiles.download(code) }.value
                         guard !Task.isCancelled else { return }
                         index.countries[code] = guide
                         errors[code] = nil

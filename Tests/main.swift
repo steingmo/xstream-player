@@ -398,7 +398,7 @@ assert(WebRequest.parse(Data(repeating: 65, count: WebRequest.maxHeader + 1)) ==
 
 let portal = Source(name: "Home", kind: .xtream(Server(host: "http://a.example", username: "u", password: "secret")))
 let link = Source(name: "List", kind: .m3u(path: "http://b.example/get?password=secret"))
-let page = String(decoding: try! JSONEncoder().encode([WebServer(portal, current: true), WebServer(link, current: false)]), as: UTF8.self)
+let page = String(decoding: try! JSONEncoder().encode([WebServer(portal, isOn: true), WebServer(link, isOn: false)]), as: UTF8.self)
 assert(!page.contains("secret"), page)                              // credentials never reach the browser
 
 var form = WebServerForm(id: nil, name: " ", type: "xtream", address: "http://c.example", username: "v")
@@ -836,6 +836,51 @@ MainActor.assumeIsolated {
     prefs.choose(.handball, false)
     prefs.choose(.football, false)
     assert(prefs.sports == [.football])                              // never none
+}
+
+// Several servers at once: both number their channels from 1 and have a category "News".
+do {
+    let (a, b) = (UUID(), UUID())
+    func make(_ id: String, _ name: String, _ group: String, epg: String? = nil) -> Channel {
+        Channel(id: id, name: name, group: group, logo: nil, url: URL(string: "http://x/\(id)")!, epgID: epg)
+    }
+    var first = SourceFilter(), second = SourceFilter()
+    first.order = ["Sport", "News"]
+    second.hidden = ["Sport"]
+    second.order = ["Kids"]
+    let both = ChannelIndex(servers: [
+        (id: a, channels: [make("live-1", "BBC", "News"), make("live-2", "Sky", "Sport"), make("live-3", "Zoo", "Zebra")], filter: first),
+        (id: b, channels: [make("live-1", "BBC", "News"), make("live-2", "TNT", "Sport"), make("series-9", "Dark", "Kids")], filter: second)])
+    assert(both.categoryGroups == ["Sport", "News", "Kids", "Zebra"], "\(both.categoryGroups)")
+    assert(both.byGroup["News"]?.map(\.source) == [a, b] && both.byGroup["Sport"]?.map(\.name) == ["Sky"])
+    assert(both.byID.count == both.channels.count && both.channels.count == 5)      // no id twice
+    let dark = both.byGroup["Kids"]![0]
+    assert(dark.isSeries && dark.ownID == "series-9" && dark.on(a) == dark)
+    // What was saved while only one server could be on is still found.
+    assert(SeriesProgressStore.key(b, dark) == SeriesProgressStore.key(b, make("series-9", "Dark", "Kids")))
+    assert(GuideIndex.key(both.byGroup["News"]![1], a) == GuideIndex.key(make("live-1", "BBC", "News"), b))
+    let episode = Episode(id: "77", season: 1, number: 2, title: "", url: URL(string: "http://x/77")!).channel(of: dark)
+    assert(episode.source == b && episode.ownID == "episode-77" && episode.isEpisode)
+    // The server isn't written to the saved list, and lists from before still open.
+    let copy = try JSONDecoder().decode(Channel.self, from: try JSONEncoder().encode(make("live-1", "BBC", "News", epg: "bbc.uk")))
+    assert(copy == make("live-1", "BBC", "News", epg: "bbc.uk"))
+
+    let store = [a.uuidString: ["BBC", "Sky"], b.uuidString: ["TNT", "BBC"], UUID().uuidString: ["Gone"]]
+    let order = [Recents.key(b, "BBC"), Recents.key(a, "Removed"), Recents.key(a, "Sky")]
+    assert(Recents.merged([a, b], from: store, order: order)
+        == [Recents.key(b, "BBC"), Recents.key(a, "Sky"), Recents.key(a, "BBC"), Recents.key(b, "TNT")])
+    assert(Recents.merged([a], from: store, order: order) == [Recents.key(a, "Sky"), Recents.key(a, "BBC")])
+
+    let name = "xstream-servers-\(UUID())"
+    let defaults = UserDefaults(suiteName: name)!
+    defer { defaults.removePersistentDomain(forName: name) }
+    assert(EnabledServers.load([a, b], from: defaults) == [a] && EnabledServers.load([], from: defaults).isEmpty)
+    defaults.set(b.uuidString, forKey: EnabledServers.oldKey)
+    assert(EnabledServers.load([a, b], from: defaults) == [b])                       // from an older version
+    EnabledServers.save([a, b], to: defaults)
+    assert(EnabledServers.load([a, b], from: defaults) == [a, b] && EnabledServers.load([b], from: defaults) == [b])
+    EnabledServers.save([], to: defaults)
+    assert(EnabledServers.load([a, b], from: defaults).isEmpty)                      // all off is a choice
 }
 
 print("ok — \(cs.count) channels parsed, all checks passed")

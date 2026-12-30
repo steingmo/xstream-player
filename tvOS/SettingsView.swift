@@ -33,7 +33,7 @@ struct SettingsView: View {
             }
             serverSection
             backupSection
-            if let account = library.accountInfo { accountSection(account) }
+            accountSections
             lookSection
             startSection
             aboutSection
@@ -50,10 +50,10 @@ struct SettingsView: View {
                 SportsSettings(preferences: library.football.preferences)
             }
             topic("TV Guide", icon: "calendar.day.timeline.left") { GuideSettings() }
-            topic("Servers", icon: "server.rack", value: library.currentSource?.name ?? "") {
+            topic("Servers", icon: "server.rack", value: library.active.count == 1 ? library.active[0].name : "\(library.active.count) of \(library.sources.count) on") {
                 Form {
                     serverSection
-                    if let account = library.accountInfo { accountSection(account) }
+                    accountSections
                 }
                 .modifier(ServerDialogs(editing: $editing, deleting: $deleting))
             }
@@ -160,7 +160,7 @@ struct SettingsView: View {
         Section {
             ForEach(library.sources) { source in
                 Button {
-                    library.select(source.id)
+                    library.toggle(source)
                 } label: {
                     HStack {
                         VStack(alignment: .leading) {
@@ -168,7 +168,7 @@ struct SettingsView: View {
                             Text(source.kindLabel).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        if source.id == library.selectedID { Image(systemName: "checkmark") }
+                        if library.isOn(source) { Image(systemName: "checkmark") }
                     }
                 }
                 .contextMenu {
@@ -176,8 +176,8 @@ struct SettingsView: View {
                     Button(role: .destructive) { deleting = source } label: { Label("Remove", systemImage: "trash") }
                 }
             }
-            if let current = library.currentSource {
-                Button("Edit \(current.name)") { editing = current }
+            ForEach(library.active) { source in
+                Button("Edit \(source.name)") { editing = source }
             }
             Button("Add a Server") { editing = .blank }
             Button("Manage from a Computer or Phone") { library.isManaging = true }
@@ -190,7 +190,7 @@ struct SettingsView: View {
                 Text("Apple TV couldn't save your servers, so they will be gone after you close the app.")
                     .foregroundStyle(.red)
             } else {
-                Text("Hold the select button on a server to edit or remove it.")
+                Text("Several servers can be on at once, and their channels are shown together. Hold the select button on a server to edit or remove it.")
             }
         }
     }
@@ -237,8 +237,14 @@ struct SettingsView: View {
         }
     }
 
-    private func accountSection(_ account: AccountInfo) -> some View {
-        Section("Subscription") {
+    private var accountSections: some View {
+        ForEach(library.active) { source in
+            if let account = library.accounts[source.id] { accountSection(account, of: source) }
+        }
+    }
+
+    private func accountSection(_ account: AccountInfo, of source: Source) -> some View {
+        Section(library.active.count > 1 ? "Subscription · \(source.name)" : "Subscription") {
             LabeledContent("Status", value: account.isTrial ? "\(account.status) (trial)" : account.status)
             if let expires = account.expiresAt {
                 LabeledContent("Expires", value: expires.formatted(date: .long, time: .omitted))

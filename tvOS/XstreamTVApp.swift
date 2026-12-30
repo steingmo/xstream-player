@@ -36,7 +36,7 @@ enum TVTab: Hashable {
 }
 
 private struct FixtureKey: Equatable {
-    let source: Source.ID?
+    let servers: Set<Source.ID>
     let version: Int
     let active: Bool
 }
@@ -57,10 +57,10 @@ struct RootView: View {
             } else {
                 menu
                 // Football owns its refresh loop. Only fetch here for the other tabs that need fixtures.
-                .task(id: FixtureKey(source: library.selectedID, version: library.indexVersion,
+                .task(id: FixtureKey(servers: library.enabledIDs, version: library.indexVersion,
                                      active: needsFixtures)) {
                     guard needsFixtures else { return }
-                    await library.football.update(source: library.currentSource, channels: library.index.channels,
+                    await library.football.update(sources: library.active, channels: library.index.channels,
                                                   guide: library.guide)
                 }
             }

@@ -86,7 +86,7 @@ struct SourceEditor: View {
         }
         .background(.background)
         .onAppear {
-            if !isNew, source.id == library.selectedID, groups.isEmpty { groups = filter.sorted(library.allGroups) }
+            if !isNew, groups.isEmpty { groups = filter.sorted(library.allGroups(of: source)) }
         }
         .onChange(of: draftKind) { groups = []; problem = nil }
     }

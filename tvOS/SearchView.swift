@@ -5,7 +5,7 @@ struct SearchView: View {
     private struct Key: Hashable {
         let query: String
         let indexVersion: Int
-        let source: Source.ID?
+        let servers: Set<Source.ID>
     }
 
     @Environment(Library.self) private var library
@@ -17,7 +17,7 @@ struct SearchView: View {
 
     private var trimmed: String { query.trimmingCharacters(in: .whitespaces) }
     private var key: Key {
-        Key(query: trimmed, indexVersion: library.indexVersion, source: library.selectedID)
+        Key(query: trimmed, indexVersion: library.indexVersion, servers: library.enabledIDs)
     }
 
     private var fixtures: [Match] {
@@ -132,7 +132,8 @@ struct SearchView: View {
         if !channels.isEmpty {
             title(name)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 40, alignment: .top), count: 7), spacing: 44) {
-                ForEach(channels) { channel in
+                // More than anyone looks through, and every card slows the remote down.
+                ForEach(channels.prefix(140)) { channel in
                     let play = { library.watch(channel, from: channels) }
                     if !channel.isLive { MovieCard(channel: channel, action: play) }
                     else { ChannelCircle(channel: channel, action: play) }
@@ -140,6 +141,10 @@ struct SearchView: View {
             }
             .padding(.vertical, 14)
             .focusSection()
+            if channels.count > 140 {
+                Text("The first 140 of \(channels.count). Type more to find the others.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
         }
     }
 

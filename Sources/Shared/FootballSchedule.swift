@@ -8,15 +8,19 @@ import Observation
 final class FootballSchedule {
     let preferences = FootballPreferences()
 
+    /// What one server's guide had.
     private struct Saved: Codable {
-        let fetchedAt: Date
-        let broadcasts: [Broadcast]
-        let fixtures: [Fixture]
+        var fetchedAt: Date
+        var broadcasts: [Broadcast]
+        var fixtures: [Fixture]
         /// Missing in files from before there were other sports than football.
         var hasSports: Bool?
+
+        var isFresh: Bool { hasSports == true && Date().timeIntervalSince(fetchedAt) <= maxAge }
     }
 
     private nonisolated static let maxAge: TimeInterval = 6 * 3600
+    private nonisolated static let retryAfter: TimeInterval = 15 * 60
     private nonisolated static let window: TimeInterval = 48 * 3600
     /// Finished fixtures tell a replay from the match, even where the guide calls both live.
     private nonisolated static let past: TimeInterval = 4 * 86400
@@ -28,16 +32,16 @@ final class FootballSchedule {
     var matches: [Match] { allMatches.filter { preferences.sports.contains($0.sport) } }
     private(set) var isLoading = false
     private(set) var problem: String?
-    private(set) var fetchedAt: Date?
+    private var fetchedAt: Date? { sourceIDs.compactMap { guides[$0] }.filter { $0.hasSports == true }.map(\.fetchedAt).max() }
     private var pagesReadAt: Date?
     /// When anything on the page was last read.
     var updatedAt: Date? { [fetchedAt, pagesReadAt].compactMap(\.self).max() }
     /// The competitions whose fixtures haven't been read yet, or are out of date.
     private(set) var waitingFor: [String] = []
 
-    @ObservationIgnored private var broadcasts: [Broadcast] = []
+    private var guides: [Source.ID: Saved] = [:]
     @ObservationIgnored private var fixtures: [Fixture] = []
-    @ObservationIgnored private var sourceID: Source.ID?
+    private var sourceIDs: [Source.ID] = []
 
     /// Finds a match by an id from earlier. The kick-off in it may have been moved since.
     func match(_ id: Match.ID) -> Match? {
@@ -75,22 +79,19 @@ final class FootballSchedule {
     /// Call when the channel list or the server changes, and cancel when the page closes: until
     /// then it keeps reading the fixture pages that are due. The guide is downloaded only when
     /// the last one is old or `force` is set.
-    func update(source: Source?, channels: [Channel], guide: Guide, force: Bool = false) async {
-        guard let source else { return }
+    func update(sources: [Source], channels: [Channel], guide: Guide, force: Bool = false) async {
         self.guide = guide
-        if sourceID != source.id {
-            sourceID = source.id
-            broadcasts = []
-            fixtures = []
-            allMatches = []
-            fetchedAt = nil
+        let ids = sources.map(\.id)
+        if sourceIDs != ids {
+            if Set(sourceIDs).isDisjoint(with: ids) { allMatches = [] }
+            sourceIDs = ids
             problem = nil
-            if let saved = await Self.load(source.id) {
-                guard sourceID == source.id else { return }
-                broadcasts = saved.broadcasts
-                fixtures = saved.fixtures
-                fetchedAt = saved.hasSports == true ? saved.fetchedAt : nil
-            }
+        }
+        for id in ids where guides[id] == nil {
+            guard let saved = await Self.load(id) else { continue }
+            guard sourceIDs == ids else { return }
+            guides[id] = saved
+            if fixtures.isEmpty { fixtures = saved.fixtures }
         }
         guard !channels.isEmpty else { return }
         guideRevision = -1
@@ -99,9 +100,8 @@ final class FootballSchedule {
         if Task.isCancelled { return }
         if portalRevision != guide.portalRevision { await pair(with: channels) }
         if Task.isCancelled { return }
-        if force || fetchedAt.map({ Date().timeIntervalSince($0) > Self.maxAge }) ?? true {
-            await refresh(source, channels: channels, guide: guide, force: force)
-        }
+        let due = sources.filter { force || !(guides[$0.id]?.isFresh ?? false) }
+        if !due.isEmpty { await refresh(due, channels: channels, guide: guide, force: force) }
         while !Task.isCancelled {
             let changed = await FixtureStore.shared.update()
             if changed || guideRevision != ExtraGuide.shared.revision || portalRevision != guide.portalRevision {
@@ -113,7 +113,7 @@ final class FootballSchedule {
         }
     }
 
-    private func refresh(_ source: Source, channels: [Channel], guide: Guide, force: Bool) async {
+    private func refresh(_ sources: [Source], channels: [Channel], guide: Guide, force: Bool) async {
         isLoading = true
         defer { isLoading = false }
         problem = nil
@@ -128,31 +128,44 @@ final class FootballSchedule {
         if Task.isCancelled { return }
         let hasFixtures = await FixtureStore.shared.updatedAt != nil || !fixtures.isEmpty
 
-        if case .xtream(let server) = source.kind {
-            do {
-                var guideMatches = try await Self.download(server)
-                if Task.isCancelled { return }
-                let keys = Set(guideMatches.map(\.channelKey))
-                if !channels.contains(where: { $0.epgID.map(keys.contains) ?? false }) {
-                    // A guide that doesn't fit the channels.
-                    guideMatches = await askChannels(channels, server: server, guide: guide)
+        for source in sources {
+            var found: [Broadcast] = []
+            var failure: String?
+            if case .xtream(let server) = source.kind {
+                let own = channels.filter { $0.source == nil || $0.source == source.id }
+                do {
+                    found = try await Self.download(server)
+                    if Task.isCancelled { return }
+                    let keys = Set(found.map(\.channelKey))
+                    if !own.contains(where: { $0.epgID.map(keys.contains) ?? false }) {
+                        // A guide that doesn't fit the channels.
+                        found = await askChannels(own, server: server, guide: guide)
+                    }
+                } catch {
+                    if Task.isCancelled { return }
+                    found = await askChannels(own, server: server, guide: guide)
+                    if found.isEmpty {
+                        found = guides[source.id]?.broadcasts ?? []
+                        failure = error.localizedDescription
+                    }
                 }
-                if Task.isCancelled { return }
-                broadcasts = guideMatches
-            } catch {
-                if Task.isCancelled { return }
-                let asked = await askChannels(channels, server: server, guide: guide)
-                if Task.isCancelled { return }
-                if !asked.isEmpty { broadcasts = asked }
-                if !hasFixtures && asked.isEmpty { problem = error.localizedDescription }
+            } else if guide.portalBroadcasts.isEmpty {
+                failure = "Couldn't reach the fixture lists."
             }
-        } else if !hasFixtures && guide.portalBroadcasts.isEmpty {
-            problem = "Couldn't reach the fixture lists."
+            if Task.isCancelled { return }
+            if let failure, !hasFixtures {
+                problem = failure
+                continue
+            }
+            // One that didn't answer is asked again before long, but not every time the page opens.
+            let read = failure == nil ? Date() : Date().addingTimeInterval(Self.retryAfter - Self.maxAge)
+            let saved = Saved(fetchedAt: read, broadcasts: found, fixtures: fixtures, hasSports: true)
+            guides[source.id] = saved
+            await pair(with: channels)
+            if Task.isCancelled { return }
+            Self.save(saved, source.id)
         }
         await pair(with: channels)
-        guard !Task.isCancelled, sourceID == source.id, problem == nil else { return }
-        fetchedAt = Date()
-        Self.save(Saved(fetchedAt: Date(), broadcasts: broadcasts, fixtures: fixtures, hasSports: true), source.id)
     }
 
     private func showWaiting() async {
@@ -166,11 +179,11 @@ final class FootballSchedule {
     @ObservationIgnored private var extraBroadcasts: [Broadcast] = []
 
     private func pair(with channels: [Channel]) async {
-        if let sourceID, guideRevision != ExtraGuide.shared.revision {
+        if let source = sourceIDs.first, guideRevision != ExtraGuide.shared.revision {
             let revision = ExtraGuide.shared.revision
             let index = ExtraGuide.shared.index
             let extra = await Task.detached(priority: .utility) {
-                index.broadcasts(for: channels, source: sourceID)
+                index.broadcasts(for: channels, source: source)
             }.value
             guard !Task.isCancelled else { return }
             extraBroadcasts = extra
@@ -179,6 +192,7 @@ final class FootballSchedule {
         let from = Date().addingTimeInterval(-Self.past), to = Date().addingTimeInterval(Self.window)
         let near = (await FixtureStore.shared.fixtures + fixtures).filter { $0.kickOff > from && $0.kickOff < to }
         portalRevision = guide?.portalRevision ?? 0
+        let broadcasts = sourceIDs.flatMap { guides[$0]?.broadcasts ?? [] }
         let result = await Self.pair(broadcasts + extraBroadcasts + (guide?.portalBroadcasts ?? []), near, channels)
         if !Task.isCancelled && result != allMatches { allMatches = result }
     }

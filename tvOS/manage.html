@@ -141,9 +141,11 @@ async function home() {
   $("servers").replaceChildren(...servers.map(s => {
     const card = el("div", "", "card"), info = el("div", "", "grow"), row = el("div", "", "row");
     info.append(el("strong", s.name), el("div", [types[s.type], s.address].filter(Boolean).join(" · "), "soft"));
-    if (s.current) info.append(el("div", "Showing on the TV", "soft"));
+    info.append(el("div", s.on ? "Switched on" : "Switched off", "soft"));
     row.append(info);
-    if (!s.current) row.append(button("Show on TV", "", async () => { await call("select", { id: s.id }); await home(); }));
+    if (servers.length > 1 || !s.on) {
+      row.append(button(s.on ? "Switch off" : "Switch on", "", async () => { await call("switch", { id: s.id, on: !s.on }); await home(); }));
+    }
     row.append(
       button("Categories", "", () => openCategories(s)),
       button("Edit", "", () => openEditor(s)),

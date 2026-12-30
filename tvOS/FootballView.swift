@@ -3,7 +3,7 @@ import SwiftUI
 /// Matches on now and in the next two days, whichever channel they are on.
 struct FootballView: View {
     private struct Key: Hashable {
-        let source: Source.ID?
+        let servers: Set<Source.ID>
         let index: Int
         let isLoading: Bool
         let refresh: Int
@@ -70,12 +70,12 @@ struct FootballView: View {
         .alert("Match Reminder", isPresented: Binding(get: { prefs.problem != nil }, set: { if !$0 { prefs.problem = nil } })) {
             Button("OK") { prefs.problem = nil }
         } message: { Text(prefs.problem ?? "") }
-        .task(id: Key(source: library.selectedID, index: library.indexVersion, isLoading: library.isLoading,
+        .task(id: Key(servers: library.enabledIDs, index: library.indexVersion, isLoading: library.isLoading,
                       refresh: refreshCount)) {
             guard !library.isLoading else { return }   // the channel list is about to change
             let force = refreshed != refreshCount
             refreshed = refreshCount
-            await schedule.update(source: library.currentSource, channels: library.index.channels,
+            await schedule.update(sources: library.active, channels: library.index.channels,
                                   guide: library.guide, force: force)
         }
     }

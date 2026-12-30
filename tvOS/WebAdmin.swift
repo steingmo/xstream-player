@@ -150,6 +150,7 @@ final class WebAdmin {
 
     private struct Login: Decodable { let pin: String }
     private struct Target: Decodable { let id: String }
+    private struct Switch: Decodable { let id: String; let on: Bool }
     private struct Categories: Decodable {
         let id: String
         let hidden: [String]
@@ -173,7 +174,7 @@ final class WebAdmin {
         do {
             switch (request.method, request.path) {
             case ("GET", "/api/servers"):
-                return .json(library.sources.map { WebServer($0, current: $0.id == library.selectedID) })
+                return .json(library.sources.map { WebServer($0, isOn: library.isOn($0)) })
             case ("POST", "/api/servers"):
                 let form = try decode(WebServerForm.self, request)
                 let existing = form.id == nil ? nil : try source(form.id!)
@@ -184,8 +185,9 @@ final class WebAdmin {
             case ("POST", "/api/delete"):
                 library.delete(try source(try decode(Target.self, request).id))
                 return .json(true)
-            case ("POST", "/api/select"):
-                library.select(try source(try decode(Target.self, request).id).id)
+            case ("POST", "/api/switch"):
+                let choice = try decode(Switch.self, request)
+                library.setOn(choice.on, try source(choice.id).id)
                 return .json(true)
             case ("POST", "/api/categories"):
                 return try await categories(of: try source(try decode(Target.self, request).id))

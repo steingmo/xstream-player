@@ -40,6 +40,10 @@ struct Channel: Identifiable, Hashable, Sendable, Codable {
     var notes: String? = nil
     /// The channel's name in the portal's complete guide, in lowercase.
     var epgID: String? = nil
+    /// The server it is from, where several can be on. Not part of what is saved.
+    var source: Source.ID? = nil
+
+    private enum CodingKeys: String, CodingKey { case id, name, group, logo, url, streamID, notes, epgID }
 
     var quality: ChannelQuality? { Self.parseQuality(name) }
 
@@ -860,7 +864,7 @@ func exportM3U(_ channels: [Channel], note: String? = nil, date: Date = Date()) 
 @MainActor
 @Observable
 final class Guide {
-    private struct Entry {
+    fileprivate struct Entry {
         let programmes: [Programme]
         let fetchedAt: Date
     }
@@ -870,7 +874,21 @@ final class Guide {
     private static let emptyTTL: TimeInterval = 15 * 60
     private static let maxConcurrent = 5
 
-    private var entries: [String: Entry] = [:]
+    /// Each channel has its own, so that a reply redraws one row instead of all of them.
+    @MainActor @Observable
+    fileprivate final class Slot {
+        fileprivate var entry: Entry?
+    }
+
+    @ObservationIgnored private var slots: [String: Slot] = [:]
+
+    private func slot(_ id: String) -> Slot {
+        if let slot = slots[id] { return slot }
+        let slot = Slot()
+        slots[id] = slot
+        return slot
+    }
+
     /// Observed by every row, so bumping it re-evaluates which programme is current.
     private(set) var clock = Date()
     private var inflight: Set<String> = []
@@ -884,43 +902,49 @@ final class Guide {
             while true {
                 try? await Task.sleep(for: .seconds(60))
                 clock = Date()
-                if clock >= portalDue { refreshPortal() }
+                for (id, portal) in portals where clock >= portal.due { refreshPortal(id) }
             }
         }
     }
 
     // MARK: Portal schedule
 
-    @ObservationIgnored private var portal: XMLPortalServer?
-    @ObservationIgnored private var portalDue = Date.distantFuture
-    @ObservationIgnored private var portalTask: Task<Void, Never>?
-    private var portalSchedule: PortalSchedule?
-    var portalBroadcasts: [Broadcast] { portalSchedule?.broadcasts ?? [] }
+    private struct Portal {
+        let server: XMLPortalServer
+        var due = Date.distantFuture
+        var task: Task<Void, Never>?
+    }
+
+    @ObservationIgnored private var portals: [Source.ID?: Portal] = [:]
+    private var portalSchedules: [Source.ID?: PortalSchedule] = [:]
+    var portalBroadcasts: [Broadcast] { portalSchedules.values.flatMap(\.broadcasts) }
     /// Goes up when a new schedule has been read.
     private(set) var portalRevision = 0
 
     /// Reads the events page of a portal that has one, now and every half hour.
-    func follow(_ server: XMLPortalServer) {
+    func follow(_ server: XMLPortalServer, for source: Source.ID? = nil) {
         guard PortalSchedule.url(for: server) != nil else { return }
-        portal = server
-        refreshPortal()
+        let id = source ?? sourceID
+        portals[id]?.task?.cancel()
+        portals[id] = Portal(server: server)
+        refreshPortal(id)
     }
 
     /// Returns when a schedule that is being read has arrived.
-    func portalScheduleLoaded() async { await portalTask?.value }
+    func portalScheduleLoaded() async { for portal in portals.values { await portal.task?.value } }
 
-    private func refreshPortal() {
-        guard let portal else { return }
-        portalDue = Date().addingTimeInterval(30 * 60)
-        portalTask?.cancel()
-        portalTask = Task {
-            let fresh = try? await XMLPortal.schedule(portal)
+    private func refreshPortal(_ id: Source.ID?) {
+        guard let server = portals[id]?.server else { return }
+        portals[id]?.due = Date().addingTimeInterval(30 * 60)
+        portals[id]?.task?.cancel()
+        portals[id]?.task = Task {
+            let fresh = try? await XMLPortal.schedule(server)
             guard !Task.isCancelled else { return }
             guard let fresh, !fresh.isEmpty else {   // keep the last one, and ask again sooner
-                portalDue = Date().addingTimeInterval(5 * 60)
+                portals[id]?.due = Date().addingTimeInterval(5 * 60)
                 return
             }
-            portalSchedule = portalSchedule.map { fresh.keeping($0, at: Date()) } ?? fresh
+            portalSchedules[id] = portalSchedules[id].map { fresh.keeping($0, at: Date()) } ?? fresh
             portalRevision += 1
         }
     }
@@ -928,10 +952,10 @@ final class Guide {
     private(set) var sourceID: Source.ID?
 
     func providerProgrammes(_ channel: Channel) -> [Programme] {
-        if let portalSchedule, let code = channel.epgID {
-            return portalSchedule.programmes[code]?.filter { $0.stop > clock } ?? []
+        if let schedule = portalSchedules[channel.source ?? sourceID], let code = channel.epgID {
+            return schedule.programmes[code]?.filter { $0.stop > clock } ?? []
         }
-        return entries[channel.id]?.programmes ?? []
+        return slot(channel.id).entry?.programmes ?? []
     }
 
     func programmes(_ channel: Channel) -> [Programme] {
@@ -953,7 +977,7 @@ final class Guide {
 
     func needsRefresh(_ channel: Channel) -> Bool {
         guard channel.streamID != nil else { return false }
-        guard let entry = entries[channel.id] else { return true }
+        guard let entry = slot(channel.id).entry else { return true }
         if let lastStop = entry.programmes.last?.stop {
             return lastStop <= clock
         }
@@ -961,18 +985,24 @@ final class Guide {
     }
 
     func invalidate(_ channel: Channel) {
-        entries.removeValue(forKey: channel.id)
+        slots[channel.id]?.entry = nil
     }
 
     func clear(source: Source.ID? = nil) {
         sourceID = source
-        entries = [:]
+        for slot in slots.values where slot.entry != nil { slot.entry = nil }
         inflight = []
-        portalTask?.cancel()
-        portalTask = nil
-        portal = nil
-        portalDue = .distantFuture
-        portalSchedule = nil
+        for portal in portals.values { portal.task?.cancel() }
+        portals = [:]
+        portalSchedules = [:]
+    }
+
+    /// For one of several servers, when it is switched off or its address changes.
+    func forget(_ source: Source.ID) {
+        let mark = "@\(source.uuidString.prefix(8))"
+        for (id, slot) in slots where slot.entry != nil && id.hasSuffix(mark) { slot.entry = nil }
+        portals.removeValue(forKey: source)?.task?.cancel()
+        portalSchedules[source] = nil
     }
 
     private func acquireSlot() async {
@@ -1015,7 +1045,7 @@ final class Guide {
         if Task.isCancelled { return }
 
         if let programmes = try? await Xtream.epg(server, streamID: streamID), originalSource == sourceID {
-            entries[channel.id] = Entry(programmes: programmes, fetchedAt: Date())
+            slot(channel.id).entry = Entry(programmes: programmes, fetchedAt: Date())
         }
     }
 }
@@ -1606,6 +1636,11 @@ enum XMLPortal {
         return results
     }
 
+    /// The same on every launch, unlike `hashValue`, so that a saved list can be told from a new one.
+    private static func mark(_ text: String) -> String {
+        String(text.utf8.reduce(UInt64(0xcbf29ce484222325)) { ($0 ^ UInt64($1)) &* 0x100000001b3 }, radix: 36)
+    }
+
     static func parseXMLItems(_ xml: String, group: String) -> [Channel] {
         let itemPattern = #"<item\b[^>]*>(.*?)</item>"#
         guard let itemRegex = try? NSRegularExpression(pattern: itemPattern, options: [.caseInsensitive, .dotMatchesLineSeparators]) else {
@@ -1655,7 +1690,7 @@ enum XMLPortal {
                     guard let url = URL(string: linkStr) else { continue }
                     let name = "\(altIdx + 1)) \(displayTitle)"
                     channels.append(Channel(
-                        id: "xml-\(group)-\(idx)-\(altIdx)-\(linkStr.hashValue)",
+                        id: "xml-\(group)-\(idx)-\(altIdx)-\(mark(linkStr))",
                         name: name,
                         group: group,
                         logo: logo,
@@ -1667,7 +1702,7 @@ enum XMLPortal {
                 }
             } else if let url = URL(string: links[0]) {
                 channels.append(Channel(
-                    id: "xml-\(group)-\(idx)-\(links[0].hashValue)",
+                    id: "xml-\(group)-\(idx)-\(mark(links[0]))",
                     name: displayTitle,
                     group: group,
                     logo: logo,

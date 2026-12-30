@@ -49,7 +49,7 @@ struct FootballPanel: View {
             guard !loading else { return }   // the channel list is about to change
             let force = refreshed != refreshCount
             refreshed = refreshCount
-            await schedule.update(source: source, channels: channels, guide: guide, force: force)
+            await schedule.update(sources: source.map { [$0] } ?? [], channels: channels, guide: guide, force: force)
         }
     }
 

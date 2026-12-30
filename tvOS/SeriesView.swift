@@ -57,7 +57,7 @@ struct SeriesView: View {
     }
 
     private func load() async {
-        guard let server = library.currentServer else { return }
+        guard let server = library.server(of: series) else { return }
         problem = nil
         do {
             let found = try await Xtream.seriesDetails(server, series)

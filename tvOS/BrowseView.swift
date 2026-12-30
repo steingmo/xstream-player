@@ -22,7 +22,7 @@ struct BrowseView: View {
                 .overlay(alignment: .top) { GuidePanel(highlight: highlight) }
         }
         .clipShape(BelowTabBar())
-        .onChange(of: library.selectedID) {
+        .onChange(of: library.enabledIDs) {
             highlight.channel = nil
             returnID = nil
         }
@@ -69,19 +69,22 @@ struct BrowseView: View {
     }
 
     private func serverRow(_ source: Source) -> some View {
-        let isSelected = source.id == library.selectedID
+        let isOn = library.isOn(source)
         return Button {
-            library.select(source.id)
+            library.toggle(source)
         } label: {
             HStack(spacing: 16) {
-                Image(systemName: source.icon).font(.caption).frame(width: 40)
+                // With several, a tick says that they are switches.
+                Image(systemName: library.sources.count == 1 ? source.icon : isOn ? "checkmark.circle.fill" : "circle")
+                    .font(.caption).frame(width: 40)
                 Text(source.name).lineLimit(1)
                 Spacer()
-                if isSelected {
-                    if library.isLoading && library.index.channels.isEmpty {
+                if isOn {
+                    let count = library.counts[source.id] ?? 0
+                    if library.loadingIDs.contains(source.id) && count == 0 {
                         ProgressView()
                     } else {
-                        Text(library.index.channels.count, format: .number)
+                        Text(count, format: .number)
                             .font(.caption)
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
@@ -90,8 +93,8 @@ struct BrowseView: View {
                 }
             }
         }
-        .buttonStyle(SidebarStyle(isOn: isSelected))
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .buttonStyle(SidebarStyle(isOn: isOn))
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 
     @ViewBuilder
@@ -107,13 +110,10 @@ struct BrowseView: View {
                         library.watch(channel, from: channels)
                     }
                     .focused($focusedChannel, equals: channel.id)
-                    .task(id: focusedChannel == channel.id) {
-                        guard focusedChannel == channel.id else { return }
-                        try? await Task.sleep(for: .milliseconds(120))
-                        if !Task.isCancelled { highlight.channel = channel }
-                    }
                 }
                 .roomForFocus()
+                // Reading focus here would go through the whole list on every step of the remote.
+                .background { FocusWatcher(focus: $focusedChannel) { highlight.channel = $0 } }
                 .id(library.group)   // a new category starts at the top
                 .task(id: library.watching == nil) {
                     guard library.watching == nil, let original = returnID else { return }
@@ -134,7 +134,7 @@ struct BrowseView: View {
                 }
             }
             .overlay(alignment: .bottom) {
-                if !didShowFavoritesTip, focusedChannel != nil, library.loadError == nil {
+                if !didShowFavoritesTip, highlight.channel != nil, library.loadError == nil {
                     Text("Hold the center button to change favorites.")
                         .font(.caption)
                         .padding()
@@ -164,7 +164,10 @@ struct NoChannels: View {
     @Environment(Library.self) private var library
 
     var body: some View {
-        if library.isLoading {
+        if library.active.isEmpty {
+            ContentUnavailableView("No Server Is On", systemImage: "server.rack",
+                                   description: Text("Switch on one or more under Servers in Settings."))
+        } else if library.isLoading {
             ProgressView("Loading channels…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let error = library.loadError {
@@ -253,7 +256,7 @@ struct ChannelButton: View {
 
     var body: some View {
         Button(action: action) {
-            ChannelLabel(channel: channel, guide: library.guide, server: library.currentServer,
+            ChannelLabel(channel: channel, guide: library.guide, server: library.server(of: channel),
                          isFavorite: library.isFavorite(channel))
         }
         .buttonStyle(RowStyle())
@@ -278,7 +281,7 @@ private struct ChannelMenu: ViewModifier {
     func body(content: Content) -> some View {
         content
             .sheet(isPresented: $mapping) {
-                if let source = library.selectedID { GuideMapping(channel: channel, source: source) }
+                if let source = channel.source { GuideMapping(channel: channel, source: source) }
             }
             .contextMenu {
                 if channel.isLive {
@@ -327,6 +330,10 @@ struct ChannelLabel: View {
                             .font(.caption2).bold()
                             .foregroundStyle(.secondary)
                     }
+                    if let server = library.serverName(of: channel) {
+                        Spacer(minLength: 0)
+                        Text(server).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
                 if now != nil || next != nil {
                     HStack(spacing: 12) {
@@ -353,6 +360,8 @@ struct ChannelLabel: View {
                     .accessibilityLabel("Now playing")
             }
         }
+        // As high as with a programme, so that the rows don't move when the guide arrives.
+        .frame(minHeight: channel.isLive ? 84 : nil)
         .task(id: "\(channel.id)|\(guide.needsRefresh(channel))") {
             guard let server, guide.needsRefresh(channel) else { return }
             await guide.load(channel, from: server, debounce: .milliseconds(400))
@@ -389,6 +398,7 @@ private struct GuidePanel: View {
             if let channel = highlight.channel {
                 ChannelArt(channel: channel, width: 408, height: 176, radius: 20)
                 Text(channel.name).font(.headline).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                if let server = library.serverName(of: channel) { Text(server).font(.caption).foregroundStyle(.secondary) }
                 let programmes = library.guide.programmes(channel)
                 if let now = library.guide.now(channel) {
                     Text(now.timeSpan).font(.caption).foregroundStyle(.secondary)

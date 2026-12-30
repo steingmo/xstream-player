@@ -50,15 +50,15 @@ struct WebServer: Encodable, Equatable {
     let live: Bool
     let movies: Bool
     let series: Bool
-    let current: Bool
+    let on: Bool
 
-    init(_ source: Source, current: Bool) {
+    init(_ source: Source, isOn: Bool) {
         id = source.id.uuidString
         name = source.name
         live = source.filter?.live ?? true
         movies = source.filter?.movies ?? true
         series = source.filter?.series ?? true
-        self.current = current
+        on = isOn
         switch source.kind {
         case .xtream(let server):
             type = "xtream"

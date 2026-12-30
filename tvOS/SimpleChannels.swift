@@ -26,6 +26,7 @@ struct SimpleChannelsView: View {
                         .frame(width: ChannelBackdrop.sideWidth, alignment: .topLeading)
                         .padding(.top, 420)
                 }
+                .focusSection()   // the whole width, so that down works from the categories at the right too
             }
         }
         .frame(width: 1920, height: 1080, alignment: .top)
@@ -39,21 +40,25 @@ struct SimpleChannelsView: View {
                     .padding(.horizontal, 24)
                     .padding(.vertical, 12)
                     .background(Color(white: 0.16), in: Capsule())
+                    .padding(.bottom, 50)
             }
         }
-        .fullScreenCover(isPresented: $isChoosing) { CategoryList().environment(library) }
-        .onChange(of: library.selectedID) { startOver() }
+        .fullScreenCover(isPresented: $isChoosing, onDismiss: focusCategory) { CategoryList().environment(library) }
+        .onChange(of: library.enabledIDs) { startOver() }
         .onChange(of: library.group) { startOver() }
     }
 
-    private func isPastFirstRow(_ channels: [Channel]) -> Bool {
-        guard let focus else { return false }
-        let firstRow = SourceFilter.hasPosters(library.group) ? Self.postersPerRow : 1
-        return !channels.prefix(firstRow).contains { $0.id == focus }
+    private func focusCategory() {
+        Task {   // the system first puts focus back on the button that opened the page
+            try? await Task.sleep(for: .milliseconds(150))
+            focusedCategory = library.group
+        }
     }
 
     private func startOver() {
         highlight.channel = nil
+        highlight.isPastFirstRow = false
+        highlight.limit = Highlight.page
         returnID = nil
     }
 
@@ -62,18 +67,9 @@ struct SimpleChannelsView: View {
     private var categories: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
-                LazyHStack(spacing: 18) {
-                    // A provider can have hundreds, too many to go through sideways.
-                    Button { isChoosing = true } label: { Image(systemName: "list.bullet") }
-                        .accessibilityLabel("All Categories and Servers")
-                        .buttonStyle(ChipStyle())
-                    ForEach(library.categories, id: \.self) { name in
-                        Button(CategoryList.title(name)) { library.group = name }
-                            .buttonStyle(ChipStyle(isOn: name == library.group))
-                            .accessibilityAddTraits(name == library.group ? .isSelected : [])
-                            .focused($focusedCategory, equals: name)
-                            .id(name)
-                    }
+                // A lazy stack only guesses where a category far off is, and scrolls to another one.
+                Group {
+                    if library.categories.count <= 400 { HStack(spacing: 18) { chips } } else { LazyHStack(spacing: 18) { chips } }
                 }
                 .padding(.horizontal, Self.margin)
             }
@@ -84,30 +80,43 @@ struct SimpleChannelsView: View {
         }
     }
 
+    @ViewBuilder
+    private var chips: some View {
+        // A provider can have hundreds, too many to go through sideways.
+        Button { isChoosing = true } label: { Image(systemName: "list.bullet") }
+            .accessibilityLabel("All Categories and Servers")
+            .buttonStyle(ChipStyle())
+        ForEach(library.categories, id: \.self) { name in
+            Button(CategoryList.title(name)) { library.group = name }
+                .buttonStyle(ChipStyle(isOn: name == library.group))
+                .accessibilityAddTraits(name == library.group ? .isSelected : [])
+                .focused($focusedCategory, equals: name)
+                .id(name)
+        }
+    }
+
     // MARK: Channels
 
+    /// Nothing here may read `focus`: every step of the remote would go through the whole list again.
     private func list(_ channels: [Channel]) -> some View {
         let hasPosters = SourceFilter.hasPosters(library.group)
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 40, alignment: .top), count: hasPosters ? Self.postersPerRow : 1)
+        let firstRow = channels.prefix(hasPosters ? Self.postersPerRow : 1).map(\.id)
         return ScrollViewReader { proxy in
-            ScrollView {
-                LazyVGrid(columns: columns, spacing: hasPosters ? 44 : 12) {
-                    ForEach(channels) { channel in
-                        let play = {
-                            returnID = channel.id
-                            library.watch(channel, from: channels)
-                        }
-                        Group {
-                            if hasPosters { MovieCard(channel: channel, action: play) }
-                            else { ChannelButton(channel: channel, action: play) }
-                        }
-                        .focused($focus, equals: channel.id)
+            Group {
+                if hasPosters {
+                    PosterGrid(channels: channels, perRow: Self.postersPerRow, highlight: highlight, focus: $focus) { play($0, from: channels) }
+                } else {
+                    // A list only has the rows on screen. With a lazy stack the system goes through
+                    // every channel there is to find out where focus can move.
+                    List(channels) { channel in
+                        ChannelButton(channel: channel) { play(channel, from: channels) }
+                            .focused($focus, equals: channel.id)
+                            .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                     }
+                    .scrollClipDisabled()
+                    .padding(.leading, Self.margin)
+                    .padding(.trailing, 40)
                 }
-                .padding(.leading, Self.margin)
-                .padding(.trailing, 40)
-                .padding(.top, 34)
-                .padding(.bottom, 80)
             }
             // Rows fade out below the categories instead of going behind them.
             .mask {
@@ -121,26 +130,89 @@ struct SimpleChannelsView: View {
             .focusSection()
             // Back goes up to the categories, however far down the list is. From the first row it
             // opens the menu.
-            .onExitCommand(perform: isPastFirstRow(channels) ? {
+            .modifier(BackToCategories(highlight: highlight) {
                 proxy.scrollTo(channels[0].id, anchor: .bottom)
                 focusedCategory = library.group
-            } : nil)
-            .task(id: focus) {
-                guard let focus, let channel = channels.first(where: { $0.id == focus }) else { return }
-                try? await Task.sleep(for: .milliseconds(180))
-                if !Task.isCancelled { highlight.channel = channel }
+            })
+            .background {
+                FocusWatcher(focus: $focus) { id in
+                    let isPast = id.map { !firstRow.contains($0) } ?? false
+                    if highlight.isPastFirstRow != isPast { highlight.isPastFirstRow = isPast }
+                } settled: { highlight.channel = $0 }
             }
             .task(id: library.watching == nil) {
                 guard library.watching == nil, let original = returnID else { return }
                 returnID = nil
                 // Follow channel changes made in the player, unless that one isn't listed here.
                 let ids = [library.zapID, original].compactMap { $0 }
-                guard let target = ids.first(where: { id in channels.contains { $0.id == id } }) else { return }
-                proxy.scrollTo(target)
+                guard let target = ids.lazy.compactMap({ id in channels.firstIndex { $0.id == id } }).first else { return }
+                highlight.reveal(target)
+                proxy.scrollTo(channels[target].id)
                 try? await Task.sleep(for: .milliseconds(100))
-                if !Task.isCancelled { focus = target }
+                if !Task.isCancelled { focus = channels[target].id }
             }
         }
+    }
+
+    private func play(_ channel: Channel, from channels: [Channel]) {
+        returnID = channel.id
+        library.watch(channel, from: channels)
+    }
+}
+
+/// Grows as the end comes near, as the system slows down with every card there is, seen or not.
+private struct PosterGrid: View {
+    let channels: [Channel]
+    let perRow: Int
+    let highlight: Highlight
+    @FocusState.Binding var focus: Channel.ID?
+    let play: (Channel) -> Void
+
+    var body: some View {
+        let shown = channels.prefix(highlight.limit)
+        ScrollView {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 40, alignment: .top), count: perRow), spacing: 44) {
+                ForEach(shown) { channel in
+                    MovieCard(channel: channel) { play(channel) }
+                        .focused($focus, equals: channel.id)
+                        .onAppear {
+                            if channel.id == shown.last?.id, shown.count < channels.count { highlight.limit += Highlight.page }
+                        }
+                }
+            }
+            .padding(.leading, 90)
+            .padding(.trailing, 40)
+            .padding(.top, 34)
+            .padding(.bottom, 80)
+        }
+    }
+}
+
+/// Follows focus on its own, so that the list doesn't have to.
+struct FocusWatcher: View {
+    @Environment(Library.self) private var library
+    @FocusState.Binding var focus: Channel.ID?
+    var moved: (Channel.ID?) -> Void = { _ in }
+    /// Called when focus has rested on a channel for a moment.
+    let settled: (Channel) -> Void
+
+    var body: some View {
+        Color.clear
+            .task(id: focus) {
+                moved(focus)
+                guard let focus, let channel = library.index.byID[focus] else { return }
+                try? await Task.sleep(for: .milliseconds(180))
+                if !Task.isCancelled { settled(channel) }
+            }
+    }
+}
+
+private struct BackToCategories: ViewModifier {
+    let highlight: Highlight
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        content.onExitCommand(perform: highlight.isPastFirstRow ? action : nil)
     }
 }
 
@@ -148,7 +220,13 @@ struct SimpleChannelsView: View {
 @MainActor
 @Observable
 private final class Highlight {
+    static let page = 120
     var channel: Channel?
+    var isPastFirstRow = false
+    /// How many posters the grid has so far.
+    var limit = page
+
+    func reveal(_ index: Int) { limit = max(limit, index + Self.page) }
 }
 
 private struct HighlightBackdrop: View {
@@ -190,6 +268,7 @@ private struct HighlightText: View {
                 Text(now == nil ? channel.group : channel.name)
                 if let quality = channel.quality, !channel.nameShows(quality) { Text(quality.rawValue).opacity(0.7) }
                 if library.isFavorite(channel) { Image(systemName: "star.fill").accessibilityLabel("Favorite") }
+                if let server = library.serverName(of: channel) { Text(server).fontWeight(.medium).opacity(0.7) }
             }
             .font(.system(size: 29, weight: .bold))
             Text(now?.title ?? channel.name).font(.system(size: 48, weight: .heavy)).lineLimit(2).minimumScaleFactor(0.7)
@@ -215,6 +294,7 @@ private struct HighlightText: View {
 }
 
 struct MovieCard: View {
+    @Environment(Library.self) private var library
     let channel: Channel
     let action: () -> Void
 
@@ -224,6 +304,9 @@ struct MovieCard: View {
                 LogoPoster(url: channel.logo).hoverEffect(.highlight)
                 Text(channel.name).font(.system(size: 24, weight: .semibold)).lineLimit(2, reservesSpace: true)
                     .multilineTextAlignment(.center)
+                if let server = library.serverName(of: channel) {
+                    Text(server).font(.system(size: 20, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
             .frame(width: 210)
         }
@@ -244,10 +327,15 @@ private struct CategoryList: View {
         NavigationStack {
             Form {
                 if library.sources.count > 1 {
-                    Section("Servers") {
+                    Section {
                         ForEach(library.sources) { source in
-                            row(source.name, isOn: source.id == library.selectedID) { library.select(source.id) }
+                            // Stays open, as several can be on.
+                            row(source.name, isOn: library.isOn(source), closes: false) { library.toggle(source) }
                         }
+                    } header: {
+                        Text("Servers")
+                    } footer: {
+                        Text("Several can be on at once. Their channels are shown together.")
                     }
                 }
                 Section("Categories") {
@@ -262,10 +350,10 @@ private struct CategoryList: View {
         .background(Color.black.ignoresSafeArea())
     }
 
-    private func row(_ title: String, isOn: Bool, choose: @escaping () -> Void) -> some View {
+    private func row(_ title: String, isOn: Bool, closes: Bool = true, choose: @escaping () -> Void) -> some View {
         Button {
             choose()
-            dismiss()
+            if closes { dismiss() }
         } label: {
             HStack {
                 Text(title)

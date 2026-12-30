@@ -227,7 +227,7 @@ private struct PlayPill: View {
 extension View {
     func loadsGuide(for channel: Channel, in library: Library) -> some View {
         task(id: "\(channel.id)|\(library.guide.needsRefresh(channel))") {
-            guard let server = library.currentServer, library.guide.needsRefresh(channel) else { return }
+            guard let server = library.server(of: channel), library.guide.needsRefresh(channel) else { return }
             await library.guide.load(channel, from: server, debounce: .milliseconds(400))
         }
     }

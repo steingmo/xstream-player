@@ -18,6 +18,9 @@ struct GuideView: View {
     @AppStorage(Look.key) private var look = Look.classic
     @State private var group: String?
     @State private var channels: [Channel] = []
+    /// How many rows there are so far. The system slows down with every row, seen or not.
+    @State private var limit = Self.page
+    private static let page = 100
     @State private var marker = Date()
     @State private var windowStart = GuideGrid.halfHour(before: Date())
     @State private var last: Channel.ID?
@@ -55,6 +58,7 @@ struct GuideView: View {
                     ?? ChannelIndex.allGroup
         }
         .onChange(of: listKey, initial: true) { channels = list(group) }
+        .onChange(of: group) { limit = Self.page }
         .confirmationDialog(chosen?.programme.title ?? "", isPresented: Binding(
             get: { chosen != nil }, set: { if !$0 { chosen = nil } }
         ), titleVisibility: .visible, presenting: chosen) { item in
@@ -100,6 +104,7 @@ struct GuideView: View {
                 HStack(spacing: 16) {
                     if look == .simple && isOn { Circle().fill(Theme.live).frame(width: 16, height: 16) }
                     Text(channel.name).lineLimit(1)
+                    if let server = library.serverName(of: channel) { Text(server).foregroundStyle(.secondary).lineLimit(1) }
                     if let programme = cell.programme {
                         Text(programme.timeSpan).monospacedDigit().foregroundStyle(.secondary).fixedSize()
                     }
@@ -174,13 +179,17 @@ struct GuideView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 8) {
-                        ForEach(channels) { channel in
+                        let shown = channels.prefix(limit)
+                        ForEach(shown) { channel in
                             let isFocused = focus == channel.id
                             GuideRow(channel: channel, start: start, marker: isFocused ? time : nil,
                                      channelWidth: Self.channelWidth, width: width) { select(channel) }
                                 .focused($focus, equals: channel.id)
                                 .onMoveCommand { move($0, on: channel) }
                                 .id(channel.id)
+                                .onAppear {
+                                    if channel.id == shown.last?.id, shown.count < channels.count { limit += Self.page }
+                                }
                         }
                     }
                     .padding(.vertical, 6)
@@ -191,6 +200,7 @@ struct GuideView: View {
                     guard library.watching == nil, let original = returnID else { return }
                     returnID = nil
                     let target = library.zapID.flatMap { id in channels.first { $0.id == id }?.id } ?? original
+                    if let i = channels.firstIndex(where: { $0.id == target }) { limit = max(limit, i + Self.page) }
                     proxy.scrollTo(target)
                     try? await Task.sleep(for: .milliseconds(100))
                     focus = target
